@@ -48,7 +48,7 @@ async function netlify(path: string, init?: RequestInit) {
 }
 
 export function netlifyRecords(domain: string): DnsRecord[] {
-  const site = env().NETLIFY_SITE_NAME ?? "YOUR-SITE.netlify.app";
+  const site = env().NETLIFY_SITE_NAME ?? env().SITE_NAME ?? "YOUR-SITE.netlify.app";
   if (domain.split(".").length === 2) {
     return [
       { type: "ALIAS", name: "@", value: "apex-loadbalancer.netlify.com" },

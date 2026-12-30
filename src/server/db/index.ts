@@ -6,6 +6,7 @@ import { drizzle as drizzlePglite, type PgliteDatabase } from "drizzle-orm/pglit
 import { drizzle as drizzlePostgres } from "drizzle-orm/postgres-js";
 import postgres from "postgres";
 import { dataDir, databaseUrl } from "../env";
+import { onNetlify } from "../platform";
 import { setDb } from "./holder";
 import * as schema from "./schema";
 
@@ -80,7 +81,7 @@ async function openPglite(): Promise<Db> {
 }
 
 async function openPostgres(url: string): Promise<Db> {
-  const client = postgres(url, { max: 5 });
+  const client = postgres(url, onNetlify() ? { max: 3, idle_timeout: 20 } : { max: 5 });
   await applyPostgresMigrations(client);
   return drizzlePostgres({ client, schema }) as unknown as Db;
 }
@@ -88,7 +89,7 @@ async function openPostgres(url: string): Promise<Db> {
 async function resolveDatabaseUrl(): Promise<string | undefined> {
   const configured = databaseUrl();
   if (configured) return configured;
-  if (process.env.NETLIFY === "true" || process.env.NETLIFY_DB_URL) {
+  if (onNetlify() || process.env.NETLIFY_DB_URL) {
     try {
       const { getConnectionString } = await import("@netlify/database");
       return getConnectionString();
@@ -107,6 +108,9 @@ export async function getDb(): Promise<Db> {
         const url = await resolveDatabaseUrl();
         if (!url && publishedApp() && !building()) {
           throw new Error("DATABASE_URL is not set: declare the database in cursor-app.json and publish again");
+        }
+        if (!url && onNetlify() && !building()) {
+          throw new Error("No database: turn on Netlify Database for this site, then deploy again");
         }
         const db = url ? await openPostgres(url) : await openPglite();
         globalForDb.dxicaDb = db;

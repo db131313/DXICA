@@ -3,6 +3,7 @@ import { LIMITS, refreshIntervalMs, type PlanId } from "@/config/limits";
 import { requireDb } from "./db/holder";
 import { domains, pages, sources } from "./db/schema";
 import { allowLocalServices, jobSecret } from "./env";
+import { onNetlify } from "./platform";
 import { searchPage } from "./run-search";
 import { expireGracePeriods } from "./services/billing";
 import { checkDomain } from "./services/domains";
@@ -77,7 +78,7 @@ export function assertJobSecret(header: string | null) {
 }
 
 export async function invokeBackgroundRefresh(pageId: string, origin: string) {
-  if (process.env.NETLIFY === "true") {
+  if (onNetlify()) {
     await fetch(`${origin}/.netlify/functions/refresh-background`, {
       method: "POST",
       headers: { "content-type": "application/json", "x-dxica-job": jobSecret() },

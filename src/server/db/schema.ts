@@ -79,6 +79,7 @@ export const pages = pgTable("pages", {
   identityFeedback: jsonb("identityFeedback").notNull().$type<Record<string, unknown>>().default({}),
   searchStatus: text("searchStatus").notNull().default("idle"),
   searchMessage: text("searchMessage").notNull().default(""),
+  searchRunId: text("searchRunId").notNull().default(""),
   publishedVersionId: text("publishedVersionId"),
   customCss: text("customCss").notNull().default(""),
   hideBadge: boolean("hideBadge").notNull().default(false),

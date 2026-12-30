@@ -29,6 +29,7 @@ body.d3{overflow:hidden}body.d3 #view{height:100vh;perspective:1100px;touch-acti
 body.d3 .front{cursor:pointer}body.d3 #view.drag,body.d3 #view.drag .front{cursor:grabbing}body.d3 #stage{top:50%}
 .tile{position:absolute;left:0;top:0;transform-style:preserve-3d;will-change:transform}
 .front,.back{position:absolute;inset:0;border-radius:var(--r);backface-visibility:hidden}
+.tile>.front,.tile>.back{zoom:var(--draw,1)}
 .front{overflow:hidden;background:#8883;box-shadow:var(--sh);display:block;width:100%;height:100%;text-align:left;transition:box-shadow .25s,border-radius .25s}
 .front::after{content:"";position:absolute;inset:0;border-radius:inherit;box-shadow:inset 0 0 0 var(--bw) var(--bc);pointer-events:none}
 .back{transform:rotateY(180deg);background:var(--fg);opacity:.07}

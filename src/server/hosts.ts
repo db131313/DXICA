@@ -1,3 +1,5 @@
+import { configuredAppDomain } from "./platform";
+
 function bareHost(host: string) {
   return host.trim().toLowerCase().split(":")[0] ?? "";
 }
@@ -7,12 +9,12 @@ function appDomainIsDefault(appDomain: string) {
   return !bare || bare === "localhost" || bare === "127.0.0.1";
 }
 
-export function isAppHost(host: string, appDomain = process.env.APP_DOMAIN ?? "localhost:3000") {
+export function isAppHost(host: string, appDomain = configuredAppDomain()) {
   const bare = bareHost(host);
   if (!bare) return false;
   if (bare === "localhost" || bare === "127.0.0.1") return true;
   const configured = bareHost(appDomain);
-  if (!appDomainIsDefault(appDomain) && bare === configured) return true;
+  if (!appDomainIsDefault(appDomain) && bare.replace(/^www\./, "") === configured.replace(/^www\./, "")) return true;
   if (bare.endsWith(".netlify.app")) return true;
   return appDomainIsDefault(appDomain);
 }

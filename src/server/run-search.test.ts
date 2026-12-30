@@ -38,6 +38,7 @@ describe("overlapping searches", () => {
             return;
           }
           yield { type: "cards" as const, cards: cardsFor(query), source: "mock" };
+          if (query === "cut short") return;
           yield { type: "done" as const, reports: [{ name: "mock", ok: true, count: 1 }] };
         },
       };
@@ -88,5 +89,29 @@ describe("overlapping searches", () => {
     expect(page?.styleTouched).toBe(true);
     expect(page?.design).toMatchObject({ layout: "bento", bg: "#123456" });
     expect(rows.some((row) => row.title === "old query")).toBe(false);
+  });
+
+  it("stops when another server has started a newer search for the page", async () => {
+    const { requireDb } = await import("./db/holder");
+    const { items, pages } = await import("./db/schema");
+    const { searchPage } = await import("./run-search");
+    const db = requireDb();
+    const run = searchPage("page-run", "old query");
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    await db.update(pages).set({ searchRunId: "search-on-another-server", searchMessage: "Theirs" });
+    await run;
+    const [page] = await db.select().from(pages);
+    expect(page?.searchMessage).toBe("Theirs");
+    expect((await db.select().from(items)).some((row) => row.title === "old query")).toBe(false);
+  });
+
+  it("keeps what was found when the time limit ends a search", async () => {
+    const { requireDb } = await import("./db/holder");
+    const { pages } = await import("./db/schema");
+    const { searchPage } = await import("./run-search");
+    await searchPage("page-run", "cut short");
+    const [page] = await requireDb().select().from(pages);
+    expect(page?.searchStatus).toBe("done");
+    expect(page?.searchMessage).toBe("1 results");
   });
 });

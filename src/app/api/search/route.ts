@@ -1,15 +1,23 @@
-import { NextResponse } from "next/server";
+import { after, NextResponse } from "next/server";
 import { z } from "zod";
 import { boot } from "@/server/boot";
 import { createDraftPage, getOwnedPage, latestDraftFor } from "@/server/dal/pages";
 import { ensureDraftToken, getSessionUser } from "@/server/owner";
 import { sha256 } from "@/server/ids";
 import { takeSearchBudget } from "@/server/search-limit";
-import { prepareSearchRun, searchPage } from "@/server/run-search";
+import { claimSearchRun, prepareSearchRun, searchPage } from "@/server/run-search";
 import { requireDb } from "@/server/db/holder";
 import { items, pages } from "@/server/db/schema";
 import { eq } from "drizzle-orm";
 import { LIMITS } from "@/config/limits";
+
+export const maxDuration = 60;
+
+/** after() keeps the server alive until the search ends. Without it Netlify may stop the work once the reply is sent. */
+async function startSearch(pageId: string, query: string, platform: string | undefined, runId: string) {
+  await claimSearchRun(pageId, runId);
+  after(() => searchPage(pageId, query, platform, "replace", runId));
+}
 
 const bodySchema = z.object({
   q: z.string().trim().min(1).max(300),
@@ -47,7 +55,7 @@ export async function POST(request: Request) {
       .update(pages)
       .set({ query: parsed.data.q, keywords: parsed.data.q, lastManualSearchAt: new Date(), updatedAt: new Date() })
       .where(eq(pages.id, pageId));
-    void searchPage(pageId, parsed.data.q, parsed.data.platform, "replace", run.id);
+    await startSearch(pageId, parsed.data.q, parsed.data.platform, run.id);
     return NextResponse.json({ pageId });
   } else {
     const existing = await latestDraftFor(owner);
@@ -59,7 +67,7 @@ export async function POST(request: Request) {
         .update(pages)
         .set({ query: parsed.data.q, keywords: parsed.data.q, pageTitle: parsed.data.q, updatedAt: new Date() })
         .where(eq(pages.id, pageId));
-      void searchPage(pageId, parsed.data.q, parsed.data.platform, "replace", run.id);
+      await startSearch(pageId, parsed.data.q, parsed.data.platform, run.id);
       return NextResponse.json({ pageId });
     } else {
       pageId = (await createDraftPage({ query: parsed.data.q, owner })).pageId;
@@ -67,6 +75,6 @@ export async function POST(request: Request) {
   }
 
   const run = prepareSearchRun(pageId);
-  void searchPage(pageId, parsed.data.q, parsed.data.platform, "replace", run.id);
+  await startSearch(pageId, parsed.data.q, parsed.data.platform, run.id);
   return NextResponse.json({ pageId });
 }

@@ -82,7 +82,7 @@ describe("fetch pool and cache", () => {
   });
 
   it("changes the cache key so old low-resolution results are not reused", () => {
-    expect(SEARCH_CACHE_VERSION).toBe("hires-webp-v6");
+    expect(SEARCH_CACHE_VERSION).toBe("hires-webp-v7");
     expect(searchCacheKey("cj hendry")).not.toBe(searchCacheKey("cj hendry", "instagram"));
   });
 });

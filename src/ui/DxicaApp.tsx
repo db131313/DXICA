@@ -5,10 +5,11 @@ import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { BGS, BG_FX, CARD_KEYS, MORE_FONTS, TEXT_KEYS, TONES, cardCss, defaultDesign, fontStack, sanitizeDesign, type LayoutId, type PageDesign } from "@/styles/registry";
 import { HANDLE_PLATFORMS } from "@/search/query";
-import { cardsFromBundle, designFromBundle, type Bundle, type EditorCard } from "./cards";
+import { cardsFromBundle, designFromBundle, keepLocal, type Bundle, type EditorCard } from "./cards";
 import { Backdrop, FX_NAMES } from "./Backdrop";
 import { CardImage } from "./CardImage";
-import { D3, ICONS, LIVE, LOOKS, NAMES, fitPlaceToPixels, layoutCards, type Place } from "./layouts";
+import { drawScale, stageDepth } from "./draw-scale";
+import { D3, ICONS, LIVE, LOOKS, NAMES, layoutCards, type Place } from "./layouts";
 import { MORE_LOOKS, SPIN, stageTransform } from "./layouts-more";
 import { Logo } from "./Logo";
 import { Sheet } from "./Sheet";
@@ -21,7 +22,7 @@ type Tile = EditorCard & {
   w: number;
   h: number;
   op: number;
-  pixelScale?: number;
+  draw: number;
 };
 
 type Section = null | "layout" | "background" | "style";
@@ -42,24 +43,6 @@ const INK: [string, string][] = [
 
 const STYLE_ICON = "M3 5h18v2H3zM3 11h18v2H3zM3 17h18v2H3zM7 3h3v6H7zM14 9h3v6h-3zM6 15h3v6H6z";
 const SHUFFLE_ICON = "M2 6h5l10 12h1v-3l5 4-5 4v-3h-2L6 8H2zM2 18h4l3-3 1 2-3 3H2zM13 9l3-3h2V3l5 4-5 4V8h-1l-3 3z";
-
-function stageCloser(layout: LayoutId, push: number): number {
-  switch (layout) {
-    case "vortex": return -120;
-    case "galaxy": return -180;
-    case "ribbon": return -160;
-    case "knot": return -220;
-    case "cube": return -240;
-    case "gyro": return -160;
-    case "bloom": return -200;
-    case "dome": return 760;
-    case "orbit":
-    case "drum":
-      return -push;
-    default:
-      return 0;
-  }
-}
 
 function hostOf(url: string) {
   try {
@@ -237,10 +220,10 @@ export function DxicaApp({
         at: prev?.at ?? { x: 0, y: (typeof window === "undefined" ? 800 : window.innerHeight) * 0.42, w: 40, h: 40, z: -400, rx: 0, ry: 0, o: 0 },
         to: prev?.to ?? null,
         settled: prev?.settled ?? false,
-        pixelScale: 1,
         w: prev?.w ?? 0,
         h: prev?.h ?? 0,
         op: prev?.op ?? 0,
+        draw: prev?.draw ?? 1,
       };
     });
     tilesRef.current = tiles;
@@ -313,26 +296,16 @@ export function DxicaApp({
       if (!dirtyRef.current) return;
       let moving = false;
       const k = still ? 1 : 1 - Math.exp(-dt * 7);
+      const dpr = window.devicePixelRatio || 1;
+      const stageZ = d3 ? stageDepth(d.layout, tiles[0]?.to?.push || 0) : 0;
+      const cap = W < 700 ? 2.4 : 3.2;
       for (const tile of tilesRef.current) {
         const el = tileElsRef.current.get(tile.id);
         if (tile.hidden || !tile.to || !el) continue;
         const c = tile.at;
         const jump = Boolean(tile.to.jump && Math.abs(tile.to.z - c.z) > 700);
-        const dprNow = window.devicePixelRatio || 1;
-        const stageZNow = d3 ? stageCloser(d.layout, tiles[0]?.to?.push || 0) : 0;
-        const nearNow = Math.max(c.z, tile.to.z);
-        const perspNow = d3 ? 1100 / Math.max(40, 1100 - (nearNow + stageZNow)) : 1;
-        const estimated = fitPlaceToPixels(tile.to, tile.width, tile.height, perspNow, dprNow);
-        const rect = el.getBoundingClientRect();
-        let pixelScale = tile.pixelScale ?? 1;
-        if (tile.width && tile.height && rect.width > 2 && rect.height > 2) {
-          const cover = Math.max((rect.width * dprNow) / tile.width, (rect.height * dprNow) / tile.height);
-          if (cover > 1) pixelScale = Math.max(0.2, pixelScale / cover);
-        }
-        tile.pixelScale = pixelScale;
-        const fitted = { w: Math.min(estimated.w, tile.to.w * pixelScale), h: Math.min(estimated.h, tile.to.h * pixelScale) };
         for (const p of ["x", "y", "z", "rx", "ry", "rz", "w", "h", "o"] as const) {
-          const goal = p === "w" ? fitted.w : p === "h" ? fitted.h : tile.to[p] ?? 0;
+          const goal = tile.to[p] ?? 0;
           let from = c[p] ?? 0;
           let delta = goal - from;
           if ((p === "ry" || p === "rx" || p === "rz") && Math.abs(delta) > 180) {
@@ -345,19 +318,20 @@ export function DxicaApp({
             moving = true;
           }
         }
-        const dpr = window.devicePixelRatio || 1;
-        const persp = 1100;
-        const stageZ = d3 ? stageCloser(d.layout, tiles[0]?.to?.push || 0) : 0;
-        const nearZ = Math.max(c.z, tile.to.z);
-        const depth = Math.max(40, persp - (nearZ + stageZ));
-        const perspScale = d3 ? persp / depth : 1;
-        const boost = Math.min(8, Math.max(1, perspScale * dpr));
-        const layoutW = Math.max(c.w, tile.to.w, 40);
-        const layoutH = Math.max(c.h, tile.to.h, 40);
-        const drawW = layoutW * boost;
-        const drawH = layoutH * boost;
-        const show = Math.max(0.05, Math.min(c.w / layoutW, c.h / layoutH));
-        el.style.transform = `translate3d(${c.x - drawW / 2}px,${c.y - drawH / 2}px,${c.z}px) rotateY(${c.ry}deg) rotateX(${c.rx + d.tilt}deg) rotateZ(${c.rz ?? 0}deg) scale(${show / boost})`;
+        // Cards that turn come to the front sooner or later, so they are drawn for the front straight away.
+        const reach = Math.hypot(tile.to.x, tile.to.y, tile.to.z);
+        const near = !d3 ? 0 : stageZ + (d.layout === "dome" ? reach * -0.75 : SPIN.has(d.layout) ? Math.max(c.z, reach) : c.z);
+        const layoutW = tile.settled ? c.w : Math.max(c.w, tile.to.w);
+        const layoutH = tile.settled ? c.h : Math.max(c.h, tile.to.h);
+        const draw = drawScale(tile.draw, near, layoutW, layoutH, dpr, cap);
+        const drawW = draw === 1 ? layoutW : Math.round(layoutW * draw);
+        const drawH = draw === 1 ? layoutH : Math.round(layoutH * draw);
+        const size = drawW !== c.w || drawH !== c.h ? ` scale(${c.w / Math.max(drawW, 1)},${c.h / Math.max(drawH, 1)})` : "";
+        el.style.transform = `translate3d(${c.x - drawW / 2}px,${c.y - drawH / 2}px,${c.z}px) rotateY(${c.ry}deg) rotateX(${c.rx + d.tilt}deg) rotateZ(${c.rz ?? 0}deg)${size}`;
+        if (tile.draw !== draw) {
+          tile.draw = draw;
+          el.style.setProperty("--draw", String(draw)); // Corners, borders and text grow with the card.
+        }
         const two = tile.to.two ? "1" : "";
         if (el.dataset.two !== two) el.dataset.two = two;
         const off = c.o < 0.35 ? "1" : "";
@@ -374,7 +348,7 @@ export function DxicaApp({
           tile.op = c.o;
         }
       }
-      dirtyRef.current = moving || d3 || LIVE.has(d.layout);
+      dirtyRef.current = moving || LIVE.has(d.layout);
     };
     frame = requestAnimationFrame(loop);
     const onResize = () => {
@@ -401,7 +375,7 @@ export function DxicaApp({
             const edits = new Map(prev.map((card) => [card.id, card]));
             const next = cardsFromBundle(bundle).map((card) => {
               const old = edits.get(card.id);
-              return old ? { ...card, over: old.over, edit: old.edit, hidden: old.hidden || card.hidden } : card;
+              return old ? keepLocal(card, old) : card;
             });
             if (next.length === prev.length && next.every((card, index) => card.id === prev[index]?.id && card.img === prev[index]?.img && card.srcset === prev[index]?.srcset && card.hidden === prev[index]?.hidden)) {
               return prev;
@@ -797,7 +771,7 @@ export function DxicaApp({
                       style={{ ["--px" as string]: `${Number(card.edit.px ?? 50)}%`, ["--py" as string]: `${Number(card.edit.py ?? 50)}%`, ["--zoom" as string]: String(card.edit.zoom ?? 1) }}
                       onError={() => {
                         if (card.edit.img) return;
-                        setCards((prev) => prev.map((row) => (row.id === card.id ? { ...row, hidden: true } : row)));
+                        setCards((prev) => prev.map((row) => (row.id === card.id ? { ...row, hidden: true, failed: row.img } : row)));
                       }}
                     />
                   ) : (
