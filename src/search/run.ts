@@ -25,7 +25,8 @@ import {
 import { apifyInstagram, apifyTiktok, apifyX } from "./apify";
 import { mixCards } from "./dedupe";
 import { parseQuery, type ParsedPart } from "./query";
-import { accountQuery, belongsToAccount, serperImages, serperNews, serperVideos, serperWeb } from "./serper";
+import { SEARCH_LIMIT_MESSAGES } from "@/server/search-limit";
+import { accountQuery, belongsToAccount, SERPER_CREDITS_ERROR, serperImages, serperNews, serperVideos, serperWeb } from "./serper";
 import type { FoundCard, SearchKeys, SourceReport } from "./types";
 
 export type SearchEvent =
@@ -149,6 +150,8 @@ export async function* runSearch(query: string, options: { platform?: string; sk
   const signal = AbortSignal.timeout(45_000);
   const k = keys();
   const paid = await budgetAllowsPaid();
+  const notes: string[] = [];
+  if (!paid && (k.serper || k.apify)) notes.push(SEARCH_LIMIT_MESSAGES.monthly);
   if (!options.skipCache) {
     const hit = await cached(`${query}|${options.platform ?? ""}`);
     if (hit?.length) {
@@ -160,7 +163,6 @@ export async function* runSearch(query: string, options: { platform?: string; sk
   yield { type: "status", message: "Searching" };
   const reports: SourceReport[] = [];
   const collected: FoundCard[][] = [];
-  let note: string | undefined;
   const background: SourceJob[] = [];
 
   if (!k.serper) reports.push({ name: "Serper", ok: false, count: 0, missingKey: "SERPER_API_KEY" });
@@ -171,7 +173,7 @@ export async function* runSearch(query: string, options: { platform?: string; sk
     const plan = await jobsForPart(part, options.platform, signal, k, paid);
     planned.push(...plan.jobs);
     if (plan.background) background.push(...plan.background);
-    if (plan.note) note = plan.note;
+    if (plan.note) notes.push(plan.note);
   }
 
   type Settled = { name: string; cards: FoundCard[]; error: string };
@@ -201,6 +203,9 @@ export async function* runSearch(query: string, options: { platform?: string; sk
     if (finished.result.error) {
       console.error(`DXICA: ${finished.result.name} skipped: ${finished.result.error}`);
       reports.push({ name: finished.result.name, ok: false, count: 0, error: finished.result.error });
+      if (finished.result.error === SERPER_CREDITS_ERROR && !notes.includes(SEARCH_LIMIT_MESSAGES["serper-credits"])) {
+        notes.push(SEARCH_LIMIT_MESSAGES["serper-credits"]);
+      }
     } else {
       collected.push(finished.result.cards);
       reports.push({ name: finished.result.name, ok: true, count: finished.result.cards.length });
@@ -223,6 +228,9 @@ export async function* runSearch(query: string, options: { platform?: string; sk
         const message = error instanceof Error ? error.message : "failed";
         console.error(`DXICA: ${job.name} skipped: ${message}`);
         reports.push({ name: job.name, ok: false, count: 0, error: message });
+        if (message === SERPER_CREDITS_ERROR && !notes.includes(SEARCH_LIMIT_MESSAGES["serper-credits"])) {
+          notes.push(SEARCH_LIMIT_MESSAGES["serper-credits"]);
+        }
       }
     }
   }
@@ -239,7 +247,7 @@ export async function* runSearch(query: string, options: { platform?: string; sk
       finishedAt: new Date(),
     });
   }
-  yield { type: "done", reports, note };
+  yield { type: "done", reports, note: notes.join(" ") || undefined };
 }
 
 export async function probeSources(): Promise<SourceReport[]> {
