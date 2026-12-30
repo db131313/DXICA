@@ -12,11 +12,16 @@ function serperOutOfCredits(status: number, body: string): boolean {
   return /not enough credits/i.test(body) || status === 402;
 }
 
+/** Playground values: images accept 10 or 100; search, news and videos use 10. */
+export function serperNum(path: string): number {
+  return path === "images" ? 100 : 10;
+}
+
 async function serper<T>(path: string, q: string, key: string, signal: AbortSignal): Promise<T> {
   const response = await fetch(`https://google.serper.dev/${path}`, {
     method: "POST",
     headers: { "Content-Type": "application/json", "User-Agent": "DXICABot/1.0 (https://dxica.local/bot; public page reader)", "X-API-KEY": key },
-    body: JSON.stringify({ q, num: 40 }),
+    body: JSON.stringify({ q, num: serperNum(path) }),
     signal,
   });
   if (!response.ok) {

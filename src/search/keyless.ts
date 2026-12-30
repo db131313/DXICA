@@ -1,6 +1,7 @@
 import { LIMITS } from "@/config/limits";
 import { safeFetch } from "@/scraper/fetcher";
 import { getJson, hostOf, plainText } from "./http";
+import { meaningfulWords } from "./relevance";
 import type { FoundCard } from "./types";
 
 type WikiPage = {
@@ -42,30 +43,41 @@ export async function searchWikipediaImages(query: string, signal: AbortSignal):
     query?: {
       pages?: Record<
         string,
-        { title?: string; fullurl?: string; thumbnail?: { source?: string; width?: number; height?: number }; original?: { source?: string; width?: number; height?: number } }
+        { pageid?: number; title?: string; fullurl?: string; thumbnail?: { source?: string; width?: number; height?: number }; original?: { source?: string; width?: number; height?: number } }
       >;
     };
   }>(url, signal);
-  return Object.values(data.query?.pages ?? {})
-    .filter((page) => page.thumbnail?.source || page.original?.source)
-    .map((page) => {
-      const img = page.thumbnail?.source ?? page.original?.source ?? "";
-      const width = page.original?.width ?? page.thumbnail?.width;
-      const height = page.original?.height ?? page.thumbnail?.height;
-      return {
-        sourceType: "wikipedia",
-        externalId: page.fullurl ?? page.title ?? img,
-        kind: "image" as const,
-        url: page.fullurl ?? `https://en.wikipedia.org/wiki/${encodeURIComponent(page.title ?? "")}`,
-        title: page.title ?? query,
-        by: "Wikipedia",
-        img,
-        thumb: img,
-        width,
-        height,
-        ar: width && height ? width / height : 1.4,
-      };
-    });
+  const pages = Object.values(data.query?.pages ?? {});
+  const words = meaningfulWords(query);
+  const extracts = new Map<number, string>();
+  for (const page of pages) {
+    if (!page.pageid) continue;
+    const identity = `${page.title ?? ""} ${page.fullurl ?? ""}`.toLowerCase();
+    if (words.length && !words.some((word) => identity.includes(word))) continue;
+    const extractUrl = `https://en.wikipedia.org/w/api.php?action=query&format=json&prop=extracts&explaintext=1&pageids=${page.pageid}`;
+    const extractData = await getJson<{ query?: { pages?: Record<string, { extract?: string }> } }>(extractUrl, signal).catch(() => ({ query: { pages: {} } }));
+    const extract = Object.values(extractData.query?.pages ?? {})[0]?.extract;
+    if (extract) extracts.set(page.pageid, extract);
+  }
+  return pages.map((page) => {
+    const img = page.thumbnail?.source ?? page.original?.source ?? "";
+    const width = page.original?.width ?? page.thumbnail?.width;
+    const height = page.original?.height ?? page.thumbnail?.height;
+    return {
+      sourceType: "wikipedia",
+      externalId: page.fullurl ?? page.title ?? img,
+      kind: img ? "image" as const : "article" as const,
+      url: page.fullurl ?? `https://en.wikipedia.org/wiki/${encodeURIComponent(page.title ?? "")}`,
+      title: page.title ?? query,
+      by: "Wikipedia",
+      img,
+      thumb: img,
+      width,
+      height,
+      ar: width && height ? width / height : 1.4,
+      text: (page.pageid && extracts.get(page.pageid)) || "",
+    };
+  });
 }
 
 export async function searchOpenverse(query: string, signal: AbortSignal): Promise<FoundCard[]> {
@@ -155,15 +167,7 @@ export async function searchMastodon(query: string, signal: AbortSignal): Promis
   const data = await getJson<{
     statuses?: { id?: string; url?: string; content?: string; account?: { acct?: string }; media_attachments?: { type?: string; url?: string; preview_url?: string; meta?: { original?: { width?: number; height?: number } } }[] }[];
   }>(`https://mastodon.social/api/v2/search?q=${encodeURIComponent(query)}&type=statuses&limit=20&resolve=false`, signal);
-  const tag = query.trim().split(/\s+/)[0]?.replace(/[^\p{L}\p{N}_]/gu, "") ?? "";
-  const statuses = data.statuses?.length
-    ? data.statuses
-    : tag
-      ? await getJson<{ id?: string; url?: string; content?: string; account?: { acct?: string }; media_attachments?: { type?: string; url?: string; preview_url?: string; meta?: { original?: { width?: number; height?: number } } }[] }[]>(
-          `https://mastodon.social/api/v1/timelines/tag/${encodeURIComponent(tag)}?limit=20`,
-          signal,
-        ).catch(() => [])
-      : [];
+  const statuses = data.statuses ?? [];
   const cards: FoundCard[] = [];
   for (const status of statuses) {
     const media = status.media_attachments?.find((item) => item.type === "image" || item.preview_url);

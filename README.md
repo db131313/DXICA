@@ -11,7 +11,7 @@ npm run dev
 
 Open http://localhost:3000. No keys are required. Search, drafts, styling and publishing work with PGlite in `./.data/pg` and uploaded images on disk in `./.data/uploads`.
 
-Without keys, searches use public sources: Wikipedia page images, Wikimedia Commons, Openverse, GDELT, Bluesky, Mastodon, GitHub, RSS and websites. A source that is rate-limited or down is skipped. The page never shows invented results.
+With `SERPER_API_KEY`, keyword searches use Google images, news, videos and web results only. Without that key, or when Serper is out of credits or failing, searches use public sources: Wikipedia page images, Wikimedia Commons, Openverse, GDELT, Mastodon, RSS and websites. A free result is kept only when every meaningful word of the search appears in its title, author, description or link. A source that is rate-limited or down is skipped. The page never shows invented results.
 
 ```bash
 npm test
@@ -51,7 +51,7 @@ Scheduled function `due` runs every 15 minutes, lists pages that are due, and st
 
 ## What the product does
 
-- Search anything, including commas, a URL, or an `@handle`. No signup.
+- Search anything, including commas, a URL, or an `@handle`. Commas between plain words stay one search. No signup.
 - Style the page while results are still arriving. Layout, Style and Shuffle sit in the dock.
 - Publish after you create an account, pick a name, and confirm you have the right to publish the page. The page is free at `/name`.
 - Free published pages stay as published. The owner can search again once a day. Pro refreshes feeds hourly and other pages daily, and keeps styles, edits and hidden cards.

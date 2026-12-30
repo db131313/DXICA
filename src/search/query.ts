@@ -31,11 +31,38 @@ const PROFILE_HOSTS: Record<string, string> = {
   "mastodon.social": "mastodon",
 };
 
+function isSplitPart(part: ParsedPart): boolean {
+  return part.type === "handle" || part.type === "profile" || part.type === "url";
+}
+
 export function parseQuery(raw: string): ParsedQuery {
   const value = raw.trim();
   const chunks = value.split(",").map((part) => part.trim()).filter(Boolean);
-  const parts = chunks.map(parsePart);
-  const kind: QueryKind = parts.length > 1 ? "mixed" : parts[0]?.type === "handle" ? "handle" : parts[0]?.type === "profile" ? "profile" : parts[0]?.type === "url" ? "url" : "keyword";
+  const parsedChunks = chunks.map(parsePart);
+  const shouldSplit = parsedChunks.some(isSplitPart);
+  const parts: ParsedPart[] = [];
+  if (!shouldSplit) {
+    const joined = parsedChunks.map((part) => part.value).join(" ").replace(/\s+/g, " ").trim();
+    if (joined) parts.push({ type: "keyword", value: joined });
+  } else {
+    const words: string[] = [];
+    for (const part of parsedChunks) {
+      if (part.type === "keyword") words.push(part.value);
+      else parts.push(part);
+    }
+    const joined = words.join(" ").replace(/\s+/g, " ").trim();
+    if (joined) parts.unshift({ type: "keyword", value: joined });
+  }
+  const kind: QueryKind =
+    parts.length > 1
+      ? "mixed"
+      : parts[0]?.type === "handle"
+        ? "handle"
+        : parts[0]?.type === "profile"
+          ? "profile"
+          : parts[0]?.type === "url"
+            ? "url"
+            : "keyword";
   return { raw: value, kind, parts };
 }
 

@@ -23,8 +23,9 @@ import {
   searchWikipediaImages,
 } from "./keyless";
 import { apifyInstagram, apifyTiktok, apifyX } from "./apify";
-import { mixCards } from "./dedupe";
+import { mixCards, rankGoogleCards } from "./dedupe";
 import { parseQuery, type ParsedPart } from "./query";
+import { keepRelevantCards } from "./relevance";
 import { SEARCH_LIMIT_MESSAGES } from "@/server/search-limit";
 import { accountQuery, belongsToAccount, SERPER_CREDITS_ERROR, serperImages, serperNews, serperVideos, serperWeb } from "./serper";
 import type { FoundCard, SearchKeys, SourceReport } from "./types";
@@ -33,6 +34,19 @@ export type SearchEvent =
   | { type: "status"; message: string }
   | { type: "cards"; cards: FoundCard[]; source: string }
   | { type: "done"; reports: SourceReport[]; note?: string };
+
+export const SEARCH_CACHE_VERSION = "google-rank-v2";
+
+export const GOOGLE_OFF = {
+  missing: "Google search is off: Serper key missing",
+  credits: "Google search is off: Serper is out of credits",
+  budget: "Google search is off: Monthly search budget reached",
+  failed: "Google search is off: Serper did not answer",
+} as const;
+
+export function searchCacheKey(query: string, platform?: string): string {
+  return sha256(`${SEARCH_CACHE_VERSION}|${query.trim().toLowerCase()}|${platform ?? ""}`);
+}
 
 function keys(): SearchKeys {
   return { serper: env().SERPER_API_KEY, apify: env().APIFY_TOKEN, github: env().GITHUB_TOKEN };
@@ -48,18 +62,18 @@ async function budgetAllowsPaid(): Promise<boolean> {
   return spent < monthlyBudgetUsd();
 }
 
-async function cached(query: string): Promise<FoundCard[] | null> {
+async function cached(query: string, platform?: string): Promise<FoundCard[] | null> {
   const db = requireDb();
-  const hash = sha256(query.trim().toLowerCase());
+  const hash = searchCacheKey(query, platform);
   const [row] = await db.select().from(searchCache).where(eq(searchCache.queryHash, hash));
   if (!row) return null;
   if (Date.now() - row.createdAt.getTime() > LIMITS.searchCacheHours * 3600_000) return null;
   return Array.isArray(row.results) ? (row.results as FoundCard[]) : null;
 }
 
-async function writeCache(query: string, cards: FoundCard[]) {
+async function writeCache(query: string, cards: FoundCard[], platform?: string) {
   const db = requireDb();
-  const hash = sha256(query.trim().toLowerCase());
+  const hash = searchCacheKey(query, platform);
   await db
     .insert(searchCache)
     .values({ id: newId("cache"), queryHash: hash, results: cards, createdAt: new Date() })
@@ -90,28 +104,29 @@ async function withImage(card: FoundCard, signal: AbortSignal): Promise<FoundCar
 
 type SourceJob = { name: string; run: () => Promise<FoundCard[]> };
 
-function keywordJobs(query: string, signal: AbortSignal, k: SearchKeys, paid: boolean): SourceJob[] {
-  const jobs: SourceJob[] = [
+const SERPER_JOBS = new Set(["Serper images", "Serper news", "Serper videos", "Serper web"]);
+
+function serperKeywordJobs(query: string, signal: AbortSignal, key: string): SourceJob[] {
+  return [
+    { name: "Serper images", run: () => serperImages(query, key, signal) },
+    { name: "Serper news", run: () => serperNews(query, key, signal) },
+    { name: "Serper videos", run: () => serperVideos(query, key, signal) },
+    { name: "Serper web", run: () => serperWeb(query, key, signal) },
+  ];
+}
+
+function freeKeywordJobs(query: string, signal: AbortSignal): SourceJob[] {
+  return [
     { name: "Wikimedia Commons", run: () => searchWikimedia(query, signal) },
     { name: "Wikipedia", run: () => searchWikipediaImages(query, signal) },
     { name: "Openverse", run: () => searchOpenverse(query, signal) },
     { name: "GDELT", run: () => searchGdelt(query, signal) },
     { name: "Mastodon", run: () => searchMastodon(query, signal) },
-    { name: "GitHub", run: () => searchGithub(query, signal, k.github) },
   ];
-  if (k.serper && paid) {
-    jobs.unshift(
-      { name: "Serper images", run: () => serperImages(query, k.serper!, signal) },
-      { name: "Serper news", run: () => serperNews(query, k.serper!, signal) },
-      { name: "Serper videos", run: () => serperVideos(query, k.serper!, signal) },
-      { name: "Serper web", run: () => serperWeb(query, k.serper!, signal) },
-    );
-  }
-  return jobs;
 }
 
 async function jobsForPart(part: ParsedPart, platform: string | undefined, signal: AbortSignal, k: SearchKeys, paid: boolean): Promise<{ jobs: SourceJob[]; note?: string; background?: SourceJob[] }> {
-  if (part.type === "keyword") return { jobs: keywordJobs(part.value, signal, k, paid) };
+  if (part.type === "keyword") return { jobs: [] };
   if (part.type === "url") {
     if (/\.(rss|xml|atom)(\?|$)/i.test(part.value) || /\/feed\/?$/i.test(part.value)) {
       return { jobs: [{ name: "RSS", run: () => searchFeed(part.value, signal) }] };
@@ -139,78 +154,171 @@ async function jobsForPart(part: ParsedPart, platform: string | undefined, signa
       });
       if (!k.apify) note = "Showing posts Google has found. The newest may be missing.";
     } else if (!k.serper) {
-      note = "Add SERPER_API_KEY to find Instagram, TikTok, X, YouTube, Pinterest and Reddit posts.";
+      note = GOOGLE_OFF.missing;
     }
   }
   return { jobs, note, background };
 }
 
-export async function* runSearch(query: string, options: { platform?: string; skipCache?: boolean } = {}): AsyncGenerator<SearchEvent> {
+function combineSignal(signal?: AbortSignal): AbortSignal {
+  const timeout = AbortSignal.timeout(45_000);
+  if (!signal) return timeout;
+  return AbortSignal.any([timeout, signal]);
+}
+
+function googleOffReason(k: SearchKeys, paid: boolean): string | undefined {
+  if (!k.serper) return GOOGLE_OFF.missing;
+  if (!paid) return GOOGLE_OFF.budget;
+  return undefined;
+}
+
+async function runJobs(
+  planned: SourceJob[],
+  signal: AbortSignal,
+  collected: FoundCard[][],
+  reports: SourceReport[],
+  notes: string[],
+  onCards: (cards: FoundCard[], source: string) => SearchEvent,
+  rank: () => FoundCard[],
+  filter?: (cards: FoundCard[]) => FoundCard[],
+): Promise<AsyncGenerator<SearchEvent>> {
+  async function* generate() {
+    type Settled = { name: string; cards: FoundCard[]; error: string };
+    const remaining = new Map(
+      planned.map((job, index) => [
+        index,
+        job
+          .run()
+          .then(async (cards) => {
+            const ready: FoundCard[] = [];
+            for (const card of cards) {
+              const filled = card.img ? card : await withImage(card, AbortSignal.timeout(4000)).catch(() => card);
+              ready.push(await copySocial(filled, AbortSignal.timeout(4000)).catch(() => filled));
+            }
+            return { name: job.name, cards: filter ? filter(ready) : ready, error: "" } satisfies Settled;
+          })
+          .catch((error: unknown) => ({
+            name: job.name,
+            cards: [] as FoundCard[],
+            error: error instanceof Error ? error.message : "failed",
+          })),
+      ]),
+    );
+    while (remaining.size) {
+      if (signal.aborted) return;
+      const finished = await Promise.race([...remaining.entries()].map(async ([index, pending]) => ({ index, result: await pending })));
+      remaining.delete(finished.index);
+      if (finished.result.error) {
+        console.error(`DXICA: ${finished.result.name} skipped: ${finished.result.error}`);
+        reports.push({ name: finished.result.name, ok: false, count: 0, error: finished.result.error });
+        if (finished.result.error === SERPER_CREDITS_ERROR && !notes.includes(GOOGLE_OFF.credits)) {
+          notes.push(GOOGLE_OFF.credits);
+        }
+      } else {
+        collected.push(finished.result.cards);
+        reports.push({ name: finished.result.name, ok: true, count: finished.result.cards.length });
+        const mixed = rank();
+        if (mixed.length) yield onCards(mixed, finished.result.name);
+      }
+    }
+  }
+  return generate();
+}
+
+export async function* runSearch(query: string, options: { platform?: string; skipCache?: boolean; signal?: AbortSignal } = {}): AsyncGenerator<SearchEvent> {
   const parsed = parseQuery(query);
-  const signal = AbortSignal.timeout(45_000);
+  const signal = combineSignal(options.signal);
   const k = keys();
   const paid = await budgetAllowsPaid();
   const notes: string[] = [];
-  if (!paid && (k.serper || k.apify)) notes.push(SEARCH_LIMIT_MESSAGES.monthly);
+  const keywordPart = parsed.parts.find((part) => part.type === "keyword");
+  const keywordQuery = keywordPart?.value ?? "";
+  const serperUsable = Boolean(k.serper && paid);
+  let googleOff = googleOffReason(k, paid);
+  if (googleOff) notes.push(googleOff);
+  if (!paid && k.apify && !notes.includes(SEARCH_LIMIT_MESSAGES.monthly)) notes.push(SEARCH_LIMIT_MESSAGES.monthly);
+
   if (!options.skipCache) {
-    const hit = await cached(`${query}|${options.platform ?? ""}`);
+    const hit = await cached(query, options.platform);
     if (hit?.length) {
       yield { type: "cards", cards: hit, source: "cache" };
       yield { type: "done", reports: [{ name: "cache", ok: true, count: hit.length }] };
       return;
     }
   }
-  yield { type: "status", message: "Searching" };
+
+  yield { type: "status", message: googleOff ? `Searching. ${googleOff}` : "Searching" };
   const reports: SourceReport[] = [];
   const collected: FoundCard[][] = [];
   const background: SourceJob[] = [];
+  let usedGoogle = Boolean(serperUsable && keywordQuery);
+  let serperAttempted = false;
+  let serperSucceeded = false;
+  let serperCredits = false;
 
   if (!k.serper) reports.push({ name: "Serper", ok: false, count: 0, missingKey: "SERPER_API_KEY" });
   if (!k.apify) reports.push({ name: "Apify", ok: false, count: 0, missingKey: "APIFY_TOKEN" });
 
+  const rank = () => (usedGoogle ? rankGoogleCards(collected.flat()) : mixCards(collected));
+
   const planned: SourceJob[] = [];
+  if (keywordQuery) {
+    if (serperUsable) {
+      planned.push(...serperKeywordJobs(keywordQuery, signal, k.serper!));
+      serperAttempted = true;
+    } else {
+      planned.push(...freeKeywordJobs(keywordQuery, signal));
+    }
+  }
   for (const part of parsed.parts) {
+    if (part.type === "keyword") continue;
     const plan = await jobsForPart(part, options.platform, signal, k, paid);
     planned.push(...plan.jobs);
     if (plan.background) background.push(...plan.background);
-    if (plan.note) notes.push(plan.note);
+    if (plan.note && !notes.includes(plan.note)) notes.push(plan.note);
   }
 
-  type Settled = { name: string; cards: FoundCard[]; error: string };
-  const remaining = new Map(
-    planned.map((job, index) => [
-      index,
-      job
-        .run()
-        .then(async (cards) => {
-          const ready: FoundCard[] = [];
-          for (const card of cards) {
-            const filled = card.img ? card : await withImage(card, AbortSignal.timeout(4000)).catch(() => card);
-            ready.push(await copySocial(filled, AbortSignal.timeout(4000)).catch(() => filled));
-          }
-          return { name: job.name, cards: ready, error: "" } satisfies Settled;
-        })
-        .catch((error: unknown) => ({
-          name: job.name,
-          cards: [] as FoundCard[],
-          error: error instanceof Error ? error.message : "failed",
-        })),
-    ]),
-  );
-  while (remaining.size) {
-    const finished = await Promise.race([...remaining.entries()].map(async ([index, pending]) => ({ index, result: await pending })));
-    remaining.delete(finished.index);
-    if (finished.result.error) {
-      console.error(`DXICA: ${finished.result.name} skipped: ${finished.result.error}`);
-      reports.push({ name: finished.result.name, ok: false, count: 0, error: finished.result.error });
-      if (finished.result.error === SERPER_CREDITS_ERROR && !notes.includes(SEARCH_LIMIT_MESSAGES["serper-credits"])) {
-        notes.push(SEARCH_LIMIT_MESSAGES["serper-credits"]);
-      }
+  const keywordJobs = planned.filter((job) => SERPER_JOBS.has(job.name) || ["Wikimedia Commons", "Wikipedia", "Openverse", "GDELT", "Mastodon"].includes(job.name));
+  const otherJobs = planned.filter((job) => !keywordJobs.includes(job));
+  const keywordFallbackFilter = keywordQuery && !serperUsable ? (cards: FoundCard[]) => keepRelevantCards(cards, keywordQuery) : undefined;
+
+  const firstPass = await runJobs(keywordJobs, signal, collected, reports, notes, (cards, source) => ({ type: "cards", cards, source }), rank, keywordFallbackFilter);
+  for await (const event of firstPass) {
+    if (signal.aborted) return;
+    yield event;
+  }
+  const otherPass = await runJobs(otherJobs, signal, collected, reports, notes, (cards, source) => ({ type: "cards", cards, source }), rank);
+  for await (const event of otherPass) {
+    if (signal.aborted) return;
+    yield event;
+  }
+
+  if (serperAttempted) {
+    const serperReports = reports.filter((report) => SERPER_JOBS.has(report.name));
+    serperSucceeded = serperReports.some((report) => report.ok);
+    serperCredits = serperReports.some((report) => report.error === SERPER_CREDITS_ERROR);
+    if (serperSucceeded) {
+      usedGoogle = true;
     } else {
-      collected.push(finished.result.cards);
-      reports.push({ name: finished.result.name, ok: true, count: finished.result.cards.length });
-      const mixed = mixCards(collected);
-      if (mixed.length) yield { type: "cards", cards: mixed, source: finished.result.name };
+      usedGoogle = false;
+      googleOff = serperCredits ? GOOGLE_OFF.credits : GOOGLE_OFF.failed;
+      if (!notes.includes(googleOff)) notes.push(googleOff);
+      yield { type: "status", message: `Searching. ${googleOff}` };
+      const fallback = freeKeywordJobs(keywordQuery, signal);
+      const fallbackPass = await runJobs(
+        fallback,
+        signal,
+        collected,
+        reports,
+        notes,
+        (cards, source) => ({ type: "cards", cards, source }),
+        () => mixCards(collected),
+        (cards) => keepRelevantCards(cards, keywordQuery),
+      );
+      for await (const event of fallbackPass) {
+        if (signal.aborted) return;
+        yield event;
+      }
     }
   }
 
@@ -223,21 +331,22 @@ export async function* runSearch(query: string, options: { platform?: string; sk
         for (const card of cards) ready.push(await copySocial(card, AbortSignal.timeout(10_000)).catch(() => card));
         collected.push(ready);
         reports.push({ name: job.name, ok: true, count: ready.length });
-        yield { type: "cards", cards: mixCards([ready]), source: job.name };
+        yield { type: "cards", cards: usedGoogle ? rankGoogleCards(collected.flat()) : mixCards(collected), source: job.name };
       } catch (error) {
         const message = error instanceof Error ? error.message : "failed";
         console.error(`DXICA: ${job.name} skipped: ${message}`);
         reports.push({ name: job.name, ok: false, count: 0, error: message });
-        if (message === SERPER_CREDITS_ERROR && !notes.includes(SEARCH_LIMIT_MESSAGES["serper-credits"])) {
-          notes.push(SEARCH_LIMIT_MESSAGES["serper-credits"]);
+        if (message === SERPER_CREDITS_ERROR && !notes.includes(GOOGLE_OFF.credits)) {
+          notes.push(GOOGLE_OFF.credits);
         }
       }
     }
   }
 
-  const finalCards = mixCards(collected);
-  if (finalCards.length) await writeCache(`${query}|${options.platform ?? ""}`, finalCards);
-  if (k.serper && paid) {
+  if (signal.aborted) return;
+  const finalCards = usedGoogle ? rankGoogleCards(collected.flat()) : mixCards(collected);
+  if (usedGoogle && finalCards.length) await writeCache(query, finalCards, options.platform);
+  if (k.serper && paid && serperAttempted) {
     await requireDb().insert(scrapeRuns).values({
       id: newId("run"),
       status: "ok",

@@ -5,7 +5,7 @@ import { createDraftPage, getOwnedPage, latestDraftFor } from "@/server/dal/page
 import { ensureDraftToken, getSessionUser } from "@/server/owner";
 import { sha256 } from "@/server/ids";
 import { takeSearchBudget } from "@/server/search-limit";
-import { searchPage } from "@/server/run-search";
+import { prepareSearchRun, searchPage } from "@/server/run-search";
 import { requireDb } from "@/server/db/holder";
 import { items, pages } from "@/server/db/schema";
 import { eq } from "drizzle-orm";
@@ -41,25 +41,32 @@ export async function POST(request: Request) {
         return NextResponse.json({ error: "A free page can be searched again once a day." }, { status: 429 });
       }
     }
+    const run = prepareSearchRun(pageId);
     await requireDb().delete(items).where(eq(items.pageId, pageId));
     await requireDb()
       .update(pages)
       .set({ query: parsed.data.q, keywords: parsed.data.q, lastManualSearchAt: new Date(), updatedAt: new Date() })
       .where(eq(pages.id, pageId));
+    void searchPage(pageId, parsed.data.q, parsed.data.platform, "replace", run.id);
+    return NextResponse.json({ pageId });
   } else {
     const existing = await latestDraftFor(owner);
     if (existing && existing.status === "draft") {
       pageId = existing.id;
+      const run = prepareSearchRun(pageId);
       await requireDb().delete(items).where(eq(items.pageId, pageId));
       await requireDb()
         .update(pages)
         .set({ query: parsed.data.q, keywords: parsed.data.q, pageTitle: parsed.data.q, updatedAt: new Date() })
         .where(eq(pages.id, pageId));
+      void searchPage(pageId, parsed.data.q, parsed.data.platform, "replace", run.id);
+      return NextResponse.json({ pageId });
     } else {
       pageId = (await createDraftPage({ query: parsed.data.q, owner })).pageId;
     }
   }
 
-  void searchPage(pageId, parsed.data.q, parsed.data.platform, "replace");
+  const run = prepareSearchRun(pageId);
+  void searchPage(pageId, parsed.data.q, parsed.data.platform, "replace", run.id);
   return NextResponse.json({ pageId });
 }
