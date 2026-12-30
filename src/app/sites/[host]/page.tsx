@@ -4,7 +4,7 @@ import { PageRenderer } from "@/components/page/PageRenderer";
 import { boot } from "@/server/boot";
 import { getPublishedByDomain, getPublishedByHandle, liveDomainForPage } from "@/server/dal/pages";
 import { redirect } from "next/navigation";
-import { pagesDomain } from "@/server/env";
+import { appUrl, pagesDomain } from "@/server/env";
 import { designOf, visibleItems } from "@/lib/page-view";
 import { sanitizeCustomCss } from "@/styles/sanitize";
 
@@ -82,7 +82,7 @@ export default async function SitePage({ params }: { params: Promise<{ host: str
         hideBadge={Boolean(snapshot.hideBadge ?? data.page.hideBadge)}
         customCss={sanitizeCustomCss(String(snapshot.customCss ?? data.page.customCss ?? ""))}
         mode="live"
-        appHref={process.env.APP_URL ?? "http://localhost:3000"}
+        appHref={appUrl()}
       />
     </>
   );

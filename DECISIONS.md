@@ -17,5 +17,6 @@
 - Direct `/sites/*` requests on the app host return 404.
 - The brief’s 5 searches an hour stays in the config. Outside production the cap is higher so local runs and Playwright can finish the acceptance checks.
 - Identity overlap uses “What do you do?” only. The person’s name is not counted again as keyword overlap, so a same-name mention cannot reach a personal page on the name alone.
-- Local downgrade returns the page to the free plan and removes the custom domain immediately, so the free address works again without a 7-day wait. Stripe still uses the 7-day grace period.
+- Local downgrade starts the same 7-day grace as Stripe. Pro and the custom domain stay until the grace ends, then the page returns to its free address.
+- The public app host is `dxica.example.com`. Requests to that host serve the start page, editor, sign-in, and API. `localhost` still serves the app for local runs. `handle.localhost` and other page hosts still serve published pages. `/sites/*` on an app host returns 404. Published pages link “Made with DXICA” to `http://dxica.example.com:3000`.
 - Sample images are generated drawings, not photographs, so the app can run with no image API.

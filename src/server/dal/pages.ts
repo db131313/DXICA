@@ -79,6 +79,35 @@ export async function updatePageDesign(pageId: string, owner: Owner, patch: Part
   return getOwnedPage(pageId, owner);
 }
 
+export async function getOwnedSource(pageId: string, sourceId: string, owner: Owner) {
+  if (!(await getOwnedPage(pageId, owner))) return null;
+  const db = requireDb();
+  const [row] = await db.select().from(sources).where(and(eq(sources.id, sourceId), eq(sources.pageId, pageId)));
+  return row ?? null;
+}
+
+export async function getOwnedItem(pageId: string, itemId: string, owner: Owner) {
+  if (!(await getOwnedPage(pageId, owner))) return null;
+  const db = requireDb();
+  const [row] = await db.select().from(items).where(and(eq(items.id, itemId), eq(items.pageId, pageId)));
+  return row ?? null;
+}
+
+export async function getOwnedBlock(pageId: string, blockId: string, owner: Owner) {
+  if (!(await getOwnedPage(pageId, owner))) return null;
+  const db = requireDb();
+  const [row] = await db.select().from(blocks).where(and(eq(blocks.id, blockId), eq(blocks.pageId, pageId)));
+  return row ?? null;
+}
+
+export async function getOwnedDomain(pageId: string, domainId: string, owner: Owner) {
+  if (!(await getOwnedPage(pageId, owner))) return null;
+  const db = requireDb();
+  const { domains } = await import("../db/schema");
+  const [row] = await db.select().from(domains).where(and(eq(domains.id, domainId), eq(domains.pageId, pageId)));
+  return row ?? null;
+}
+
 export async function updateItemOverrides(pageId: string, itemId: string, owner: Owner, overrides: Record<string, unknown>) {
   const page = await getOwnedPage(pageId, owner);
   if (!page) return null;

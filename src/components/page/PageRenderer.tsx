@@ -21,7 +21,7 @@ export function PageRenderer({
   onSelect,
   onEditItem,
   onReorder,
-  appHref = "http://localhost:3000",
+  appHref = "http://dxica.example.com:3000",
 }: {
   design: DesignDoc;
   profile: { name?: string; bio?: string; avatarUrl?: string };
@@ -42,16 +42,21 @@ export function PageRenderer({
     ? shuffleTheme(Number(design.themeId.slice("shuffle-".length)) || 1, design.locks)
     : themeById(design.themeId);
   const fonts = [...theme.fonts, ...GOOGLE_FONTS.slice(0, 2)];
-  const css = renderCss(design, theme.slots) + (customCss ?? "");
+  const css = renderCss(design, theme.slots, "[data-page-root]", theme.id) + (customCss ?? "");
   const feed = blocks.find((block) => block.type === "feed") ?? { id: "feed", type: "feed", content: {} };
 
   return (
-    <div data-page-root data-mode={mode} className="dxica-page" style={{ containerType: "inline-size", minHeight: "100%", paddingTop: mode === "editor" ? 52 : 0, paddingBottom: mode === "editor" ? 148 : 0 }}>
+    <div data-page-root data-theme={theme.id} data-mode={mode} className="dxica-page" style={{ containerType: "inline-size", width: "100%", minHeight: "100vh", paddingTop: mode === "editor" ? 52 : 0, paddingBottom: mode === "editor" ? 180 : 0 }}>
       <link rel="stylesheet" href={googleFontsHref(fonts)} />
       <style dangerouslySetInnerHTML={{ __html: css }} />
-      <div data-page-slot="background" style={{ minHeight: "100%" }}>
+      <div data-page-slot="background" style={{ minHeight: "100vh", width: "100%" }}>
         <div data-page-slot="container">
-          <header data-page-slot="header">
+          <header
+            data-page-slot="header"
+            data-block-id={blocks.find((block) => block.type === "header")?.id}
+            data-block-type="header"
+            data-slot="frame"
+          >
             {profile.avatarUrl ? (
               // eslint-disable-next-line @next/next/no-img-element
               <img
@@ -64,13 +69,14 @@ export function PageRenderer({
               />
             ) : null}
             <h1
+              data-slot="title"
               data-page-slot="name"
               data-selected={selected?.slot === "name" ? "true" : undefined}
               onClick={mode === "editor" ? () => onSelect?.({ owner: "page", slot: "name" }) : undefined}
             >
               {profile.name || "Untitled"}
             </h1>
-            <p data-page-slot="bio" onClick={mode === "editor" ? () => onSelect?.({ owner: "page", slot: "bio" }) : undefined}>
+            <p data-slot="text" data-page-slot="bio" onClick={mode === "editor" ? () => onSelect?.({ owner: "page", slot: "bio" }) : undefined}>
               {profile.bio}
             </p>
             <div data-page-slot="socialLinks" />
@@ -82,7 +88,15 @@ export function PageRenderer({
               <ExtraBlock key={block.id} block={block} mode={mode} onSelect={onSelect} />
             ))}
 
-          <div data-layout-feed data-block-id={feed.id} data-block-type="feed" data-slot="frame">
+          <div data-block-id={feed.id} data-block-type="feed" data-slot="frame" className="dxica-feed-slots">
+            <p data-slot="title">Latest</p>
+            <p data-slot="text">Automatic</p>
+            <div data-slot="media" />
+            <div data-slot="meta">Live</div>
+            <span data-slot="sourceIcon" aria-hidden="true" />
+            <span data-slot="button">Open</span>
+          </div>
+          <div data-layout-feed>
             {items.map((item) => (
               <article
                 key={item.id}
@@ -158,11 +172,13 @@ export function PageRenderer({
                 >
                   {item.text}
                 </p>
-                <div data-slot="meta">{item.sourceType}</div>
-                <span data-slot="sourceIcon" aria-hidden="true" />
-                <a data-slot="button" href={item.url} rel="noreferrer">
-                  Open
-                </a>
+                <div className="dxica-card-foot">
+                  <span data-slot="sourceIcon" aria-hidden="true" />
+                  <div data-slot="meta">{sourceLabel(item.sourceType)}</div>
+                  <a data-slot="button" href={item.url} rel="noreferrer">
+                    Open
+                  </a>
+                </div>
               </article>
             ))}
           </div>
@@ -184,6 +200,22 @@ export function PageRenderer({
       </div>
     </div>
   );
+}
+
+function sourceLabel(sourceType: string) {
+  const labels: Record<string, string> = {
+    keyword: "Keyword",
+    github: "GitHub",
+    youtube: "YouTube",
+    bluesky: "Bluesky",
+    mastodon: "Mastodon",
+    instagram: "Instagram",
+    tiktok: "TikTok",
+    x: "X",
+    rss: "Feed",
+    website: "Website",
+  };
+  return labels[sourceType] ?? sourceType;
 }
 
 function ExtraBlock({

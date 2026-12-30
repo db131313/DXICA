@@ -34,4 +34,41 @@ describe("stripe webhook", () => {
     expect(first.duplicate).toBe(false);
     expect(second.duplicate).toBe(true);
   });
+
+  it("keeps Pro during the grace period and returns the page afterward", async () => {
+    const { requireDb } = await import("../db/holder");
+    const { pages, subscriptions, user } = await import("../db/schema");
+    const { eq } = await import("drizzle-orm");
+    const { downgradeLocal, expireGracePeriods, setLocalPlan } = await import("./billing");
+    const db = requireDb();
+    const now = new Date();
+    await db.insert(user).values({
+      id: "grace-user",
+      name: "Grace",
+      email: "grace@example.com",
+      emailVerified: true,
+      createdAt: now,
+      updatedAt: now,
+    });
+    await db.insert(pages).values({
+      id: "grace-page",
+      ownerUserId: "grace-user",
+      handle: "gracepage",
+      keywords: "Grace",
+      plan: "free",
+      status: "published",
+      createdAt: now,
+      updatedAt: now,
+    });
+    await setLocalPlan("grace-user", "pro");
+    await downgradeLocal("grace-user");
+    const [during] = await db.select().from(pages).where(eq(pages.id, "grace-page"));
+    const [sub] = await db.select().from(subscriptions).where(eq(subscriptions.userId, "grace-user"));
+    expect(during?.plan).toBe("pro");
+    expect(sub?.graceEndsAt && sub.graceEndsAt.getTime() > Date.now()).toBe(true);
+    await db.update(subscriptions).set({ graceEndsAt: new Date(Date.now() - 1000) }).where(eq(subscriptions.userId, "grace-user"));
+    await expireGracePeriods();
+    const [after] = await db.select().from(pages).where(eq(pages.id, "grace-page"));
+    expect(after?.plan).toBe("free");
+  });
 });

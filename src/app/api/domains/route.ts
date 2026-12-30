@@ -49,7 +49,10 @@ export async function GET() {
   const [page] = await db.select().from(pages).where(eq(pages.ownerUserId, user.userId));
   if (!page) return NextResponse.json({ domain: null });
   const [row] = await db.select().from(domains).where(eq(domains.pageId, page.id));
+  const { subscriptions } = await import("@/server/db/schema");
+  const [sub] = await db.select().from(subscriptions).where(eq(subscriptions.userId, user.userId));
   return NextResponse.json({
+    graceEndsAt: sub?.graceEndsAt ?? null,
     domain: row ?? null,
     plan: page.plan,
     handle: page.handle,

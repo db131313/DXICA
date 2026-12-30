@@ -33,4 +33,32 @@ describe("pipeline", () => {
     const after = (await db.select().from(items).where(eq(items.pageId, created.pageId))).length;
     expect(after).toBe(before);
   });
+
+  it("leaves the page intact when a source returns nothing", async () => {
+    const { createDraftPage } = await import("./dal/pages");
+    const { runPageSearch, runSource } = await import("./pipeline");
+    const { requireDb } = await import("./db/holder");
+    const { items, sources } = await import("./db/schema");
+    const { newId } = await import("./ids");
+    const owner = { kind: "draft" as const, token: "empty", tokenHash: "empty-hash" };
+    const created = await createDraftPage({ keywords: "Empty Case", owner });
+    await runPageSearch(created.pageId);
+    const db = requireDb();
+    const before = await db.select().from(items).where(eq(items.pageId, created.pageId));
+    expect(before.length).toBeGreaterThan(0);
+    const sourceId = newId("src");
+    await db.insert(sources).values({
+      id: sourceId,
+      pageId: created.pageId,
+      sourceType: "github",
+      input: "empty-source",
+      handle: "empty-source",
+      url: "https://github.com/empty-source",
+      createdAt: new Date(),
+    });
+    await runSource(sourceId);
+    const after = await db.select().from(items).where(eq(items.pageId, created.pageId));
+    expect(after.length).toBe(before.length);
+    expect(after.map((row) => row.id).sort()).toEqual(before.map((row) => row.id).sort());
+  });
 });

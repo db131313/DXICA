@@ -19,8 +19,13 @@ describe("style registry", () => {
     }
     const css = renderCss(design, {});
     for (const row of allSelectableSlots()) {
-      if (row.owner === "page") expect(css).toContain(`[data-page-slot="${row.slot}"]`);
-      else expect(css).toContain(`[data-block-type="${row.owner}"] [data-slot="${row.slot}"]`);
+      if (row.owner === "page") {
+        expect(css).toContain(`[data-page-slot="${row.slot}"]`);
+        expect(css).toMatch(new RegExp(`\\[data-page-slot="${row.slot}"\\]\\{[^}]*color:#123456`));
+      } else {
+        expect(css).toContain(`[data-block-type="${row.owner}"] [data-slot="${row.slot}"]`);
+        expect(css).toMatch(new RegExp(`\\[data-block-type="${row.owner}"\\] \\[data-slot="${row.slot}"\\]\\{[^}]*color:#123456`));
+      }
     }
     expect(Object.keys(blockRegistry)).toHaveLength(13);
   });

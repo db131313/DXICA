@@ -18,7 +18,7 @@ function theme(
 ): Theme {
   const slots: Record<string, SlotStyles> = {
     "page.background": { base: { background: colors.bg, color: colors.fg } },
-    "page.container": { base: { maxWidth: 1080, padding: 24, margin: "0 auto" } },
+    "page.container": { base: { width: "100%", maxWidth: "100%", padding: 32, margin: 0 } },
     "page.name": { base: { fontFamily: fonts[0], fontSize: 48, fontWeight: 700, color: colors.fg, letterSpacing: "-0.03em" } },
     "page.bio": { base: { fontFamily: fonts[1] ?? fonts[0], fontSize: 16, color: colors.muted, lineHeight: 1.5 } },
     "page.avatar": { base: { width: 88, height: 88, shape: "circle", objectFit: "cover" } },
@@ -64,14 +64,18 @@ export const THEMES: Theme[] = [
     "page.name": { base: { fontFamily: "Cormorant Garamond", fontSize: 68, fontWeight: 500, letterSpacing: "0.04em" } },
     "item.frame": { base: { background: "#1c1814", borderRadius: 2, borderWidth: 1, borderStyle: "solid", borderColor: "#c6a36a55" } },
   }),
-  theme("y2k", "Y2K chrome", "coverflow", ["Syne", "Space Grotesk"], { bg: "#dfe7ff", fg: "#12142a", accent: "#7a5cff", card: "#f7f8ff", muted: "#4a4f78" }, {
-    "item.frame": { base: { background: "linear-gradient(180deg,#ffffff,#c9d4ff)", borderRadius: 22, boxShadow: "0 0 0 1px #fff, 0 12px 30px #7a5cff55" } },
-    "page.name": { base: { fontFamily: "Syne", fontSize: 56, color: "#12142a" } },
+  theme("y2k", "Y2K chrome", "coverflow", ["Syne", "Space Grotesk"], { bg: "#c5d0ea", fg: "#101428", accent: "#6d5cff", card: "#eef2ff", muted: "#3c4468" }, {
+    "page.background": { base: { background: "linear-gradient(125deg,#f8fbff 0%,#9aafd8 28%,#efe7ff 52%,#c5d4f4 74%,#f7f9ff 100%)", color: "#101428" } },
+    "page.name": { base: { fontFamily: "Syne", fontSize: 64, fontWeight: 700, letterSpacing: "-0.04em", color: "#101428", textShadow: "0 1px 0 #ffffff, 0 10px 20px rgba(40,50,90,.35)" } },
+    "item.frame": { base: { background: "linear-gradient(180deg,#ffffff 0%,#d5def6 46%,#f4f7ff 100%)", borderRadius: 32, borderWidth: 3, borderStyle: "solid", borderColor: "#f8fbff", boxShadow: "inset 0 2px 0 #ffffff, inset 0 -12px 20px rgba(80,100,180,.2), 0 18px 34px rgba(40,50,90,.28)" } },
+    "item.media": { base: { width: "100%", aspectRatio: "16 / 10", objectFit: "cover" } },
+    "item.button": { base: { background: "linear-gradient(180deg,#ffffff,#c9d3f5)", borderRadius: 999, padding: "6px 12px", color: "#101428" } },
+    "item.title": { base: { fontFamily: "Syne", fontSize: 22, fontWeight: 700, color: "#101428", padding: 12 } },
   }),
   theme("gallery", "Gallery white", "masonry", ["Helvetica Neue", "Inter"], { bg: "#ffffff", fg: "#111111", accent: "#111111", card: "#ffffff", muted: "#666666" }, {
     "item.frame": { base: { background: "transparent", borderRadius: 0, padding: 0 } },
     "item.title": { base: { fontFamily: "Inter", fontSize: 13, fontWeight: 500, letterSpacing: "0.08em", textTransform: "uppercase", padding: "10px 0" } },
-    "page.container": { base: { maxWidth: 1280, padding: 40 } },
+    "page.container": { base: { width: "100%", maxWidth: "100%", padding: 48 } },
   }),
   theme("newspaper", "Newspaper", "magazine", ["Newsreader", "Libre Franklin"], { bg: "#f7f3ea", fg: "#1b1a17", accent: "#1b1a17", card: "#f7f3ea", muted: "#4a463e" }, {
     "page.name": { base: { fontFamily: "Newsreader", fontSize: 72, fontWeight: 700 } },
@@ -82,7 +86,7 @@ export const THEMES: Theme[] = [
     "item.frame": { base: { background: "#101024", borderRadius: 16, boxShadow: "0 0 24px #ff2bd655" }, hover: { boxShadow: "0 0 36px #2bfff2" } },
     "page.name": { base: { fontFamily: "Outfit", color: "#2bfff2", textShadow: "0 0 18px #2bfff2" } },
   }),
-  theme("organic", "Organic paper", "masonry", ["Fraunces", "Karla"], { bg: "#f3efe4", fg: "#2c3328", accent: "#6b7f4a", card: "#fbf8f1", muted: "#66705c" }, {
+  theme("organic", "Organic paper", "list", ["Fraunces", "Karla"], { bg: "#f3efe4", fg: "#2c3328", accent: "#6b7f4a", card: "#fbf8f1", muted: "#66705c" }, {
     "page.avatar": { base: { shape: "blob", width: 104, height: 104 } },
     "item.frame": { base: { background: "#fbf8f1", borderRadius: 18, boxShadow: "0 1px 0 #d9d1bf" } },
     "page.background": { base: { background: "#f3efe4", backgroundImage: "url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='80' height='80'%3E%3Cfilter id='n'%3E%3CfeTurbulence baseFrequency='0.8'/%3E%3C/filter%3E%3Crect width='80' height='80' filter='url(%23n)' opacity='0.08'/%3E%3C/svg%3E\")" } },
