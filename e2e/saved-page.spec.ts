@@ -16,6 +16,8 @@ async function expectCardsVisible(page: Page) {
       return box && box.width > 20 && box.height > 20 ? "laid-out" : "blank";
     }, { timeout: 15000 })
     .toBe("laid-out");
+  // Cards fade in, so wait for the fade rather than sampling the first frame.
+  await expect.poll(() => tile.evaluate((el) => Number(getComputedStyle(el).opacity)), { timeout: 15000 }).toBeGreaterThan(0.2);
   const metrics = await tile.evaluate((el) => {
     const style = getComputedStyle(el);
     const rect = el.getBoundingClientRect();

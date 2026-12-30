@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { HOME_ON_RELOAD_SCRIPT, PREVIEW_CHROME_SCRIPT } from "@/ui/boot-scripts";
 import "./globals.css";
+import "./round2.css";
 
 export const metadata: Metadata = {
   title: "DXICA",
