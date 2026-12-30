@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { HOME_ON_RELOAD_SCRIPT, PREVIEW_CHROME_SCRIPT } from "@/ui/boot-scripts";
 import "./globals.css";
 
 export const metadata: Metadata = {
@@ -17,6 +18,8 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
           rel="stylesheet"
         />
         <script dangerouslySetInnerHTML={{ __html: "document.documentElement.classList.add('js')" }} />
+        <script dangerouslySetInnerHTML={{ __html: HOME_ON_RELOAD_SCRIPT }} />
+        <script dangerouslySetInnerHTML={{ __html: PREVIEW_CHROME_SCRIPT }} />
       </head>
       <body data-hover="zoom">{children}</body>
     </html>

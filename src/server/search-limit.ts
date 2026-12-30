@@ -1,5 +1,5 @@
 import { LIMITS } from "@/config/limits";
-import { env } from "@/server/env";
+import { env, isPublishedApp } from "@/server/env";
 import type { Owner } from "@/server/owner";
 import { hitLimit } from "@/server/rate-limit";
 
@@ -17,8 +17,20 @@ export function searchBudgetKeys(owner: Owner): { hourly: string; daily: string 
   return { hourly: `search-owner:${owner.tokenHash}`, daily: "search-anonymous-day" };
 }
 
+/** Live published hosts keep hourly and daily caps. Preview and local may turn them off. */
+export function livePublishedSite(): boolean {
+  if (isPublishedApp()) return true;
+  return process.env.CONTEXT === "production";
+}
+
+export function hourlyAndDailyLimitsOff(): boolean {
+  if (livePublishedSite()) return false;
+  if (process.env.SEARCH_LIMITS_OFF?.trim() === "true") return true;
+  return (process.env.NODE_ENV ?? "development") === "development";
+}
+
 function searchCountLimitsOff(): boolean {
-  return env().NODE_ENV === "development" || env().SEARCH_LIMITS_OFF === "true";
+  return hourlyAndDailyLimitsOff();
 }
 
 export async function takeSearchBudget(owner: Owner): Promise<{ ok: true } | { ok: false; limit: SearchLimitKind; error: string }> {

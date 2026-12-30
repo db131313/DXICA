@@ -13,7 +13,7 @@ async function waitForResults(page: Page) {
 }
 
 test.describe("home and search flow", () => {
-  test("home stays empty, search opens an edit URL, refresh restores it", async ({ page }) => {
+  test("home stays empty, search opens an edit URL, refresh returns home", async ({ page }) => {
     await page.goto("/");
     const box = page.getByPlaceholder("Anything or @handle");
     await expect(box).toHaveValue("");
@@ -35,6 +35,14 @@ test.describe("home and search flow", () => {
 
     const searchesBeforeReload = searches;
     await page.reload();
+    await expect(page).toHaveURL("/");
+    await expect(box).toHaveValue("");
+    await expect(box).toBeFocused();
+    await expect(page.locator(".tile")).toHaveCount(0);
+    await expect(page.getByRole("link", { name: "Continue: ocean" })).toBeVisible();
+    expect(searches).toBe(searchesBeforeReload);
+
+    await page.getByRole("link", { name: "Continue: ocean" }).click();
     await expect(page).toHaveURL(editUrl);
     await expect(box).toHaveValue("ocean");
     await waitForResults(page);
