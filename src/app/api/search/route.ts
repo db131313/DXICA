@@ -26,8 +26,9 @@ export async function POST(request: Request) {
   const owner = user
     ? { kind: "user" as const, userId: user.userId, email: user.email }
     : { kind: "draft" as const, token: token!, tokenHash: sha256(token!) };
-  if (!(await takeSearchBudget(owner))) {
-    return NextResponse.json({ error: "Search limit reached. Try again later." }, { status: 429 });
+  const budget = await takeSearchBudget(owner);
+  if (!budget.ok) {
+    return NextResponse.json({ error: budget.error, limit: budget.limit }, { status: 429 });
   }
 
   let pageId = parsed.data.pageId;

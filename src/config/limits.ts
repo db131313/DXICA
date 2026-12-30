@@ -1,11 +1,13 @@
 /** Search, scrape, and rate limits. Keep every number here. */
 
 export const LIMITS = {
-  searchesPerHour: 5,
-  searchesPerHourLocal: 60,
+  searchesPerHour: 20,
+  /** 0 turns the hourly per-visitor limit off. */
+  searchesPerHourLocal: 0,
   searchCacheHours: 6,
   anonymousDailySearchCap: 40,
-  anonymousDailySearchCapLocal: 400,
+  /** 0 turns the daily cap off. */
+  anonymousDailySearchCapLocal: 0,
   paidSearchesPerDay: 200,
   monthlyBudgetUsd: 50,
   serperCallUsd: 0.001,

@@ -1,5 +1,4 @@
 import { LIMITS } from "@/config/limits";
-import { postJson } from "./http";
 import type { FoundCard } from "./types";
 
 type SerperImage = { title?: string; imageUrl?: string; imageWidth?: number; imageHeight?: number; thumbnailUrl?: string; domain?: string; link?: string };
@@ -7,8 +6,25 @@ type SerperNews = { title?: string; link?: string; imageUrl?: string; source?: s
 type SerperVideo = { title?: string; link?: string; imageUrl?: string; source?: string };
 type SerperWeb = { title?: string; link?: string; snippet?: string };
 
+export const SERPER_CREDITS_ERROR = "Serper is out of credits.";
+
+function serperOutOfCredits(status: number, body: string): boolean {
+  return /not enough credits/i.test(body) || status === 402;
+}
+
 async function serper<T>(path: string, q: string, key: string, signal: AbortSignal): Promise<T> {
-  return postJson<T>(`https://google.serper.dev/${path}`, { q, num: 40 }, signal, { "X-API-KEY": key });
+  const response = await fetch(`https://google.serper.dev/${path}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "User-Agent": "DXICABot/1.0 (https://dxica.local/bot; public page reader)", "X-API-KEY": key },
+    body: JSON.stringify({ q, num: 40 }),
+    signal,
+  });
+  if (!response.ok) {
+    const body = await response.text();
+    if (serperOutOfCredits(response.status, body)) throw new Error(SERPER_CREDITS_ERROR);
+    throw new Error(`Request failed (${response.status}).`);
+  }
+  return (await response.json()) as T;
 }
 
 export async function serperImages(q: string, key: string, signal: AbortSignal): Promise<FoundCard[]> {
