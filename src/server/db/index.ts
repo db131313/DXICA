@@ -82,7 +82,8 @@ async function openPglite(): Promise<Db> {
 
 async function openPostgres(url: string): Promise<Db> {
   const client = postgres(url, onNetlify() ? { max: 3, idle_timeout: 20 } : { max: 5 });
-  await applyPostgresMigrations(client);
+  // Netlify applies netlify/database/migrations before publish. The runtime role cannot CREATE in schema public.
+  if (!onNetlify()) await applyPostgresMigrations(client);
   return drizzlePostgres({ client, schema }) as unknown as Db;
 }
 
