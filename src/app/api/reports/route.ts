@@ -9,7 +9,7 @@ import { sendEmail } from "@/server/services/email";
 import { env } from "@/server/env";
 
 const schema = z.object({
-  pageUrl: z.string().url(),
+  pageUrl: z.string().url().refine((value) => /^https?:\/\//i.test(value), "Use an http or https page URL."),
   reason: z.string().trim().min(4).max(1000),
   email: z.string().email().optional(),
 });

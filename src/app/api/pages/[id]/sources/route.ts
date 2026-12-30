@@ -10,6 +10,7 @@ import { getOwner, getSessionUser } from "@/server/owner";
 import { runSource } from "@/server/pipeline";
 import { eq } from "drizzle-orm";
 import { placementForScore, scoreIdentity } from "@/scraper";
+import { takeSearchBudget } from "@/server/search-limit";
 
 const schema = z.object({ input: z.string().trim().min(1).max(300) });
 
@@ -22,6 +23,9 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
   if (!page) return NextResponse.json({ error: "Page not found." }, { status: 404 });
   const parsed = schema.safeParse(await request.json());
   if (!parsed.success) return NextResponse.json({ error: "Enter a handle or URL." }, { status: 400 });
+  if (!(await takeSearchBudget(owner))) {
+    return NextResponse.json({ error: "Source limit reached. Try again later." }, { status: 429 });
+  }
   const detected = detectSource(parsed.data.input);
   if (!detected) return NextResponse.json({ error: "Could not read that handle or URL." }, { status: 400 });
 

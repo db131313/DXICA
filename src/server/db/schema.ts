@@ -230,6 +230,18 @@ export const rateLimits = pgTable("rate_limits", {
   resetAt: timestamp("resetAt", { withTimezone: true }).notNull(),
 });
 
+export const appSettings = pgTable("app_settings", {
+  key: text("key").primaryKey(),
+  value: text("value").notNull(),
+});
+
+export const uploads = pgTable("uploads", {
+  name: text("name").primaryKey(),
+  contentType: text("contentType").notNull(),
+  bytes: text("bytes").notNull(),
+  createdAt: timestamp("createdAt", { withTimezone: true }).notNull(),
+});
+
 export const schema = {
   user,
   session,
@@ -247,4 +259,6 @@ export const schema = {
   stripeEvents,
   searchCache,
   rateLimits,
+  appSettings,
+  uploads,
 };

@@ -2,7 +2,7 @@ import { desc } from "drizzle-orm";
 import { boot } from "@/server/boot";
 import { requireDb } from "@/server/db/holder";
 import { reports } from "@/server/db/schema";
-import { env } from "@/server/env";
+import { env, isProduction } from "@/server/env";
 import { getSessionUser } from "@/server/owner";
 
 export const dynamic = "force-dynamic";
@@ -10,7 +10,8 @@ export const dynamic = "force-dynamic";
 export default async function ReportsAdminPage() {
   await boot();
   const user = await getSessionUser();
-  if (!user || user.email !== (env().ADMIN_EMAIL ?? "admin@localhost")) {
+  const adminEmail = env().ADMIN_EMAIL ?? (isProduction() ? undefined : "admin@localhost");
+  if (!adminEmail || !user || user.email !== adminEmail) {
     return <main className="p-8">Not found</main>;
   }
   const rows = await requireDb().select().from(reports).orderBy(desc(reports.createdAt));

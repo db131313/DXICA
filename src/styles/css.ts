@@ -1,3 +1,4 @@
+import { safeCssToken, safeCssValue } from "./css-safe";
 import type { DesignDoc, SlotStyles, StyleMap } from "./types";
 
 const PROP: Record<string, string> = {
@@ -40,20 +41,23 @@ function decl(map: StyleMap | undefined): string {
   return Object.entries(map)
     .filter(([, value]) => value !== "" && value !== undefined && value !== null)
     .map(([key, value]) => {
+      const safe = safeCssValue(value);
+      if (safe === null) return "";
       if (key === "lineClamp") {
-        return `display:-webkit-box;-webkit-box-orient:vertical;overflow:hidden;-webkit-line-clamp:${value};`;
+        return `display:-webkit-box;-webkit-box-orient:vertical;overflow:hidden;-webkit-line-clamp:${safe};`;
       }
       if (key === "gradientText") {
-        return `background-image:${value};-webkit-background-clip:text;background-clip:text;color:transparent;`;
+        return `background-image:${safe};-webkit-background-clip:text;background-clip:text;color:transparent;`;
       }
-      if (key === "shape" && value === "circle") return "border-radius:50%;";
-      if (key === "shape" && value === "squircle") return "border-radius:28%;";
-      if (key === "shape" && value === "arch") return "border-radius:50% 50% 8px 8px;";
-      if (key === "shape" && value === "blob") return "border-radius:40% 60% 55% 45%;";
-      if (key === "shape" && value === "ticket") return "clip-path:polygon(0 8%,8% 0,92% 0,100% 8%,100% 92%,92% 100%,8% 100%,0 92%);";
+      if (key === "shape" && safe === "circle") return "border-radius:50%;";
+      if (key === "shape" && safe === "squircle") return "border-radius:28%;";
+      if (key === "shape" && safe === "arch") return "border-radius:50% 50% 8px 8px;";
+      if (key === "shape" && safe === "blob") return "border-radius:40% 60% 55% 45%;";
+      if (key === "shape" && safe === "ticket") return "clip-path:polygon(0 8%,8% 0,92% 0,100% 8%,100% 92%,92% 100%,8% 100%,0 92%);";
       const css = PROP[key] ?? key.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`);
+      if (!/^-?[a-z]+(?:-[a-z]+)*$/.test(css)) return "";
       const unitless = typeof value === "number" && !["fontWeight", "opacity", "lineHeight", "zIndex"].includes(key);
-      return `${css}:${unitless ? `${value}px` : String(value)};`;
+      return `${css}:${unitless ? `${safe}px` : safe};`;
     })
     .join("");
 }
@@ -86,6 +90,7 @@ export function renderCss(design: DesignDoc, themeSlots: Record<string, SlotStyl
   };
 
   for (const [slot, styles] of Object.entries({ ...themeSlotsAsPage(themeSlots), ...design.page })) {
+    if (!safeCssToken(slot)) continue;
     const resolved = resolveSlot(design, themeSlots, "page", slot);
     emit(`${root} [data-page-slot="${slot}"]`, resolved);
     if (styles.hover) emit(`${root} [data-page-slot="${slot}"]`, merge(resolved, styles.hover), ":hover");
@@ -105,7 +110,9 @@ export function renderCss(design: DesignDoc, themeSlots: Record<string, SlotStyl
     typeSlots[type] = { ...(typeSlots[type] ?? {}), ...slots };
   }
   for (const [type, slots] of Object.entries(typeSlots)) {
+    if (!safeCssToken(type)) continue;
     for (const [slot, styles] of Object.entries(slots)) {
+      if (!safeCssToken(slot)) continue;
       const resolved = resolveSlot(design, themeSlots, type, slot);
       const self = `${root} [data-block-type="${type}"][data-slot="${slot}"]`;
       const child = `${root} [data-block-type="${type}"] [data-slot="${slot}"]`;
@@ -127,7 +134,9 @@ export function renderCss(design: DesignDoc, themeSlots: Record<string, SlotStyl
   }
 
   for (const [blockId, slots] of Object.entries(design.blocks)) {
+    if (!safeCssToken(blockId)) continue;
     for (const [slot, styles] of Object.entries(slots)) {
+      if (!safeCssToken(slot)) continue;
       const typeGuess = "item";
       const resolved = resolveSlot(design, themeSlots, typeGuess, slot, blockId);
       const self = `${root} [data-block-id="${blockId}"][data-slot="${slot}"]`;

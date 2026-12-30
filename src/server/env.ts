@@ -63,8 +63,12 @@ export function allowLocalServices(): boolean {
  * A production process with no database URL and no auth secret is a no-key preview.
  * It can show the start page and labelled sample results.
  */
+export function isPublishedApp(): boolean {
+  return (process.env.CURSOR_APP_ID?.trim() ?? "") !== "";
+}
+
 export function isKeylessPreview(): boolean {
-  return isProduction() && !env().DATABASE_URL && !env().BETTER_AUTH_SECRET;
+  return isProduction() && !env().DATABASE_URL && !env().BETTER_AUTH_SECRET && !isPublishedApp();
 }
 
 export function appDomain(): string {
@@ -83,13 +87,20 @@ export function dataDir(): string {
   return env().DXICA_DATA_DIR ?? ".data";
 }
 
+const secretCache = globalThis as unknown as { dxicaSigningSecret?: string };
+
+export function setSigningSecret(secret: string) {
+  secretCache.dxicaSigningSecret = secret;
+}
+
 export function authSecret(): string {
   const secret = env().BETTER_AUTH_SECRET ?? env().DRAFT_COOKIE_SECRET;
   if (secret) return secret;
-  if (isProduction() && !isKeylessPreview()) {
+  if (secretCache.dxicaSigningSecret) return secretCache.dxicaSigningSecret;
+  if (isProduction() && !isKeylessPreview() && !isPublishedApp()) {
     throw new Error("BETTER_AUTH_SECRET is required in production.");
   }
-  return "dxica-local-development-secret-key-32b";
+  throw new Error("Signing secret is not ready. Call boot() first.");
 }
 
 export function draftSecret(): string {
@@ -138,7 +149,7 @@ export function featureFlags() {
     youtube,
     apify,
     x,
-    sampleData: !firecrawl && (allowLocalServices() || isKeylessPreview()),
+    sampleData: !firecrawl && (allowLocalServices() || isKeylessPreview() || isPublishedApp()),
     localBilling: !stripe && allowLocalServices(),
     localDomains: !domains && allowLocalServices(),
   };

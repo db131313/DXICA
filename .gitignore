@@ -27,6 +27,7 @@
 
 # local data
 /.data
+/.pglite
 
 # misc
 .DS_Store

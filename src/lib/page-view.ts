@@ -1,5 +1,6 @@
 import type { DesignDoc, ResolvedItem } from "@/styles/types";
 import { themeById } from "@/styles/themes";
+import { safeHref, safeImageSrc } from "@/lib/safe-url";
 
 export type ItemRow = {
   id: string;
@@ -22,8 +23,8 @@ export function resolveItem(row: ItemRow): ResolvedItem {
     id: row.id,
     title: overrides.title ?? row.title ?? "",
     text: overrides.text ?? row.text ?? "",
-    url: row.url,
-    image,
+    url: safeHref(row.url),
+    image: safeImageSrc(image),
     kind: row.kind,
     sourceType: row.sourceType,
     hidden: Boolean(overrides.hidden),

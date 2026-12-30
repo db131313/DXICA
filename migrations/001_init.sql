@@ -1,4 +1,3 @@
-export const MIGRATION_SQL = `
 CREATE TABLE IF NOT EXISTS "user" (
   "id" text PRIMARY KEY,
   "name" text NOT NULL,
@@ -185,4 +184,13 @@ CREATE TABLE IF NOT EXISTS "rate_limits" (
   "count" integer NOT NULL DEFAULT 0,
   "resetAt" timestamptz NOT NULL
 );
-`;
+CREATE TABLE IF NOT EXISTS "app_settings" (
+  "key" text PRIMARY KEY,
+  "value" text NOT NULL
+);
+CREATE TABLE IF NOT EXISTS "uploads" (
+  "name" text PRIMARY KEY,
+  "contentType" text NOT NULL,
+  "bytes" text NOT NULL,
+  "createdAt" timestamptz NOT NULL
+);

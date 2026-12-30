@@ -34,7 +34,12 @@ export async function resolvePublicIp(hostname: string): Promise<string> {
   return records[0]!.address;
 }
 
-function requestOnce(url: URL, ip: string, signal: AbortSignal): Promise<{ status: number; headers: Record<string, string | string[] | undefined>; body: Buffer }> {
+function requestOnce(
+  url: URL,
+  ip: string,
+  signal: AbortSignal,
+  headers?: Record<string, string>,
+): Promise<{ status: number; headers: Record<string, string | string[] | undefined>; body: Buffer }> {
   const lib = url.protocol === "https:" ? httpsRequest : httpRequest;
   return new Promise((resolve, reject) => {
     const req = lib(
@@ -48,6 +53,7 @@ function requestOnce(url: URL, ip: string, signal: AbortSignal): Promise<{ statu
           Host: url.host,
           "User-Agent": USER_AGENT,
           Accept: "text/html,application/xhtml+xml,application/xml,application/json;q=0.9,*/*;q=0.8",
+          ...headers,
         },
         timeout: LIMITS.fetchTimeoutMs,
       },
@@ -149,24 +155,40 @@ export async function safeFetch(raw: string, signal: AbortSignal, redirects = 0)
   };
 }
 
-export async function fetchJson<T>(url: string, signal: AbortSignal, headers?: Record<string, string>): Promise<T> {
-  // Public APIs still go through URL checks. DNS pinning is applied for HTML fetches;
-  // JSON APIs use fetch after the same host checks so tokens can be sent.
-  const parsed = assertPublicHttpUrl(url);
-  await resolvePublicIp(parsed.hostname);
-  await waitForHost(parsed.hostname);
-  const response = await fetch(parsed, {
-    signal,
-    headers: { "User-Agent": USER_AGENT, Accept: "application/json", ...headers },
-    redirect: "manual",
-  });
-  if (response.status >= 300 && response.status < 400) {
-    const location = response.headers.get("location");
-    if (!location) throw new Error("Redirect is missing a location.");
-    return fetchJson<T>(new URL(location, parsed).toString(), signal, headers);
+export async function fetchPublic(raw: string, signal: AbortSignal, redirects = 0): Promise<Fetched> {
+  if (redirects > LIMITS.maxRedirects) throw new Error("Too many redirects.");
+  const url = assertPublicHttpUrl(raw);
+  const ip = await resolvePublicIp(url.hostname);
+  await waitForHost(url.hostname);
+  const result = await requestOnce(url, ip, signal);
+  if (result.status >= 300 && result.status < 400) {
+    const location = result.headers.location;
+    const next = Array.isArray(location) ? location[0] : location;
+    if (!next) throw new Error("Redirect is missing a location.");
+    return fetchPublic(new URL(next, url).toString(), signal, redirects + 1);
   }
-  if (!response.ok) throw new Error(`Request failed (${response.status}).`);
-  const buf = Buffer.from(await response.arrayBuffer());
-  if (buf.length > LIMITS.fetchMaxBytes) throw new Error("Response is larger than 5 MB.");
-  return JSON.parse(buf.toString("utf8")) as T;
+  const contentType = String(result.headers["content-type"] ?? "");
+  return {
+    url: url.toString(),
+    status: result.status,
+    contentType,
+    body: result.body,
+    text: result.body.toString("utf8"),
+  };
+}
+
+export async function fetchJson<T>(url: string, signal: AbortSignal, headers?: Record<string, string>, redirects = 0): Promise<T> {
+  if (redirects > LIMITS.maxRedirects) throw new Error("Too many redirects.");
+  const parsed = assertPublicHttpUrl(url);
+  const ip = await resolvePublicIp(parsed.hostname);
+  await waitForHost(parsed.hostname);
+  const result = await requestOnce(parsed, ip, signal, { Accept: "application/json", ...headers });
+  if (result.status >= 300 && result.status < 400) {
+    const location = result.headers.location;
+    const next = Array.isArray(location) ? location[0] : location;
+    if (!next) throw new Error("Redirect is missing a location.");
+    return fetchJson<T>(new URL(next, parsed).toString(), signal, headers, redirects + 1);
+  }
+  if (result.status < 200 || result.status >= 300) throw new Error(`Request failed (${result.status}).`);
+  return JSON.parse(result.body.toString("utf8")) as T;
 }

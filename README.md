@@ -9,9 +9,9 @@ npm install
 npm run dev
 ```
 
-The app is served on the host in `APP_DOMAIN`, including a public hostname with no custom port. When `APP_DOMAIN` is unset or still `localhost:3000`, a deployment host that is not a page host also serves the app. Pages are `handle.localhost:3000`. Demo sign-in: `demo@dxica.local` / `demo-dxica`.
+The app is served on the host in `APP_DOMAIN`, including a public hostname with no custom port. When `APP_DOMAIN` is unset or still `localhost:3000`, a deployment host that is not a page host also serves the app. Pages are `handle.localhost:3000`. Local development seeds a demo account and prints its password to the server console at startup. Production does not create that login.
 
-With no API keys, `npm run dev` starts Next.js and the Inngest dev server, stores data in `./.data/pg`, and uses local stand-ins:
+With no API keys, `npm run dev` starts Next.js and the Inngest dev server, stores data in `./.pglite`, and uses local stand-ins:
 
 - Keyword search and sources without keys return sample data, labelled in the editor.
 - Upgrade switches the plan locally.
@@ -48,7 +48,7 @@ Copy `.env.example` to `.env.local` when you add keys. Never commit `.env`.
 | `ADMIN_EMAIL` | Report list, budget alerts |
 | `SCRAPE_MONTHLY_BUDGET_USD` | Paid scrape budget, default 50 |
 
-In production, local billing, local domains, and sample data cannot turn on. A missing key hides that feature and logs an error at startup.
+In production, local billing and local domains cannot turn on. A missing key hides that feature and logs an error at startup. A no-key preview can still return sample search results.
 
 ## Deploy on Vercel
 

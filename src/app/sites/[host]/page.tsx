@@ -7,6 +7,7 @@ import { redirect } from "next/navigation";
 import { appUrl, pagesDomain } from "@/server/env";
 import { designOf, visibleItems } from "@/lib/page-view";
 import { sanitizeCustomCss } from "@/styles/sanitize";
+import { jsonForScript } from "@/lib/json-ld";
 
 export const revalidate = 3600;
 
@@ -54,7 +55,7 @@ export default async function SitePage({ params }: { params: Promise<{ host: str
   });
   const bare = host.split(":")[0] ?? host;
   const liveDomain = await liveDomainForPage(data.page.id);
-  if (liveDomain && data.page.handle && bare.startsWith(`${data.page.handle}.`)) {
+  if (liveDomain && /^[a-z0-9.-]+\.[a-z]{2,}$/.test(liveDomain) && data.page.handle && bare.startsWith(`${data.page.handle}.`)) {
     redirect(`http://${liveDomain}`);
   }
   const items = visibleItems(data.items, true);
@@ -71,7 +72,7 @@ export default async function SitePage({ params }: { params: Promise<{ host: str
 
   return (
     <>
-      {jsonLd ? <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }} /> : null}
+      {jsonLd ? <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: jsonForScript(jsonLd) }} /> : null}
       <PageRenderer
         design={design}
         profile={profile}

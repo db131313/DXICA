@@ -1,18 +1,16 @@
-import { mkdirSync } from "node:fs";
-import path from "node:path";
 import { getDb } from "./db";
 import { seedDemo } from "./db/seed";
-import { dataDir, featureFlags } from "./env";
+import { featureFlags, setSigningSecret } from "./env";
+import { ensureSigningSecret } from "./settings";
 
 let booted: Promise<void> | null = null;
 
 export async function boot() {
   if (!booted) {
     booted = (async () => {
-      mkdirSync(path.resolve(process.cwd(), dataDir()), { recursive: true });
-      mkdirSync(path.resolve(process.cwd(), dataDir(), "uploads"), { recursive: true });
       featureFlags();
       await getDb();
+      setSigningSecret(await ensureSigningSecret());
       await seedDemo();
     })().catch((error) => {
       booted = null;

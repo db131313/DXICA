@@ -3,6 +3,7 @@ import { z } from "zod";
 import { boot } from "@/server/boot";
 import { updateItemOverrides } from "@/server/dal/pages";
 import { getOwner } from "@/server/owner";
+import { safeImageSrc } from "@/lib/safe-url";
 
 const schema = z.object({
   title: z.string().max(200).optional(),
@@ -20,6 +21,9 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
   const { id, itemId } = await context.params;
   const parsed = schema.safeParse(await request.json());
   if (!parsed.success) return NextResponse.json({ error: "Check the fields and try again." }, { status: 400 });
+  if (typeof parsed.data.image === "string" && !safeImageSrc(parsed.data.image)) {
+    return NextResponse.json({ error: "Use an image URL or an uploaded image." }, { status: 400 });
+  }
   const next = await updateItemOverrides(id, itemId, owner, parsed.data);
   if (!next) return NextResponse.json({ error: "Item not found." }, { status: 404 });
   return NextResponse.json({ overrides: next });
