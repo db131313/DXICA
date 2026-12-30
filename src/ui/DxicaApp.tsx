@@ -8,7 +8,7 @@ import { HANDLE_PLATFORMS } from "@/search/query";
 import { cardsFromBundle, designFromBundle, type Bundle, type EditorCard } from "./cards";
 import { Backdrop, FX_NAMES } from "./Backdrop";
 import { CardImage } from "./CardImage";
-import { D3, ICONS, LIVE, LOOKS, NAMES, layoutCards, type Place } from "./layouts";
+import { D3, ICONS, LIVE, LOOKS, NAMES, fitPlaceToPixels, layoutCards, type Place } from "./layouts";
 import { MORE_LOOKS, SPIN, stageTransform } from "./layouts-more";
 import { Logo } from "./Logo";
 import { Sheet } from "./Sheet";
@@ -21,6 +21,7 @@ type Tile = EditorCard & {
   w: number;
   h: number;
   op: number;
+  pixelScale?: number;
 };
 
 type Section = null | "layout" | "background" | "style";
@@ -236,6 +237,7 @@ export function DxicaApp({
         at: prev?.at ?? { x: 0, y: (typeof window === "undefined" ? 800 : window.innerHeight) * 0.42, w: 40, h: 40, z: -400, rx: 0, ry: 0, o: 0 },
         to: prev?.to ?? null,
         settled: prev?.settled ?? false,
+        pixelScale: 1,
         w: prev?.w ?? 0,
         h: prev?.h ?? 0,
         op: prev?.op ?? 0,
@@ -316,8 +318,21 @@ export function DxicaApp({
         if (tile.hidden || !tile.to || !el) continue;
         const c = tile.at;
         const jump = Boolean(tile.to.jump && Math.abs(tile.to.z - c.z) > 700);
+        const dprNow = window.devicePixelRatio || 1;
+        const stageZNow = d3 ? stageCloser(d.layout, tiles[0]?.to?.push || 0) : 0;
+        const nearNow = Math.max(c.z, tile.to.z);
+        const perspNow = d3 ? 1100 / Math.max(40, 1100 - (nearNow + stageZNow)) : 1;
+        const estimated = fitPlaceToPixels(tile.to, tile.width, tile.height, perspNow, dprNow);
+        const rect = el.getBoundingClientRect();
+        let pixelScale = tile.pixelScale ?? 1;
+        if (tile.width && tile.height && rect.width > 2 && rect.height > 2) {
+          const cover = Math.max((rect.width * dprNow) / tile.width, (rect.height * dprNow) / tile.height);
+          if (cover > 1) pixelScale = Math.max(0.2, pixelScale / cover);
+        }
+        tile.pixelScale = pixelScale;
+        const fitted = { w: Math.min(estimated.w, tile.to.w * pixelScale), h: Math.min(estimated.h, tile.to.h * pixelScale) };
         for (const p of ["x", "y", "z", "rx", "ry", "rz", "w", "h", "o"] as const) {
-          const goal = tile.to[p] ?? 0;
+          const goal = p === "w" ? fitted.w : p === "h" ? fitted.h : tile.to[p] ?? 0;
           let from = c[p] ?? 0;
           let delta = goal - from;
           if ((p === "ry" || p === "rx" || p === "rz") && Math.abs(delta) > 180) {
@@ -359,7 +374,7 @@ export function DxicaApp({
           tile.op = c.o;
         }
       }
-      dirtyRef.current = moving || LIVE.has(d.layout);
+      dirtyRef.current = moving || d3 || LIVE.has(d.layout);
     };
     frame = requestAnimationFrame(loop);
     const onResize = () => {
