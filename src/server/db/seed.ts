@@ -1,54 +1,93 @@
 import { randomBytes } from "node:crypto";
+import { mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
+import path from "node:path";
 import { hashPassword } from "better-auth/crypto";
 import { eq } from "drizzle-orm";
 import { requireDb } from "./holder";
 import { account, blocks, items, pages, pageVersions, session, sources, user } from "./schema";
-import { isProduction } from "../env";
+import { dataDir, isProduction } from "../env";
 import { newId } from "../ids";
 
 export const DEMO_EMAIL = "demo@dxica.local";
-export const DEMO_PASSWORD = "demo-dxica";
 export const DEMO_HANDLE = "demo";
+
+function randomPassword() {
+  return randomBytes(18).toString("base64url");
+}
+
+function localDemoPasswordFile() {
+  return path.join(path.resolve(process.cwd(), dataDir()), "demo-login");
+}
+
+/** One local password shared by every server isolate. It is not stored in the repo. */
+function localDemoPassword() {
+  const file = localDemoPasswordFile();
+  mkdirSync(path.dirname(file), { recursive: true });
+  try {
+    const existing = readFileSync(file, "utf8").trim();
+    if (existing.length >= 16) return existing;
+  } catch {
+    // The first local start creates the file.
+  }
+  const created = randomPassword();
+  try {
+    writeFileSync(file, created, { flag: "wx", mode: 0o600 });
+    return created;
+  } catch {
+    return readFileSync(file, "utf8").trim();
+  }
+}
 
 export async function seedDemo() {
   const db = requireDb();
   const [existing] = await db.select().from(user).where(eq(user.email, DEMO_EMAIL));
+  const now = new Date();
+  let ownerUserId: string | null = null;
   if (isProduction()) {
+    try {
+      unlinkSync(localDemoPasswordFile());
+    } catch {
+      // Production does not keep a local demo password.
+    }
     if (existing) {
       await db
         .update(account)
-        .set({ password: await hashPassword(randomBytes(24).toString("hex")), updatedAt: new Date() })
+        .set({ password: await hashPassword(randomPassword()), updatedAt: now })
         .where(eq(account.userId, existing.id));
       await db.delete(session).where(eq(session.userId, existing.id));
     }
-    const [published] = await db.select().from(pages).where(eq(pages.handle, DEMO_HANDLE));
-    if (published) return;
-  } else if (existing) {
-    return;
+  } else {
+    const password = localDemoPassword();
+    const hashed = await hashPassword(password);
+    ownerUserId = existing?.id ?? newId("user");
+    if (existing) {
+      await db.update(account).set({ password: hashed, updatedAt: now }).where(eq(account.userId, existing.id));
+    } else {
+      await db.insert(user).values({
+        id: ownerUserId,
+        name: "Demo",
+        email: DEMO_EMAIL,
+        emailVerified: true,
+        createdAt: now,
+        updatedAt: now,
+        lastSignInAt: now,
+      });
+      await db.insert(account).values({
+        id: newId("acct"),
+        accountId: ownerUserId,
+        providerId: "credential",
+        userId: ownerUserId,
+        password: hashed,
+        createdAt: now,
+        updatedAt: now,
+      });
+    }
+    console.log(`DXICA local demo login: ${DEMO_EMAIL} / ${password}`);
   }
 
-  const now = new Date();
-  const userId = isProduction() ? null : newId("user");
-  if (userId) {
-    await db.insert(user).values({
-      id: userId,
-      name: "Demo",
-      email: DEMO_EMAIL,
-      emailVerified: true,
-      createdAt: now,
-      updatedAt: now,
-      lastSignInAt: now,
-    });
-    await db.insert(account).values({
-      id: newId("acct"),
-      accountId: userId,
-      providerId: "credential",
-      userId,
-      password: await hashPassword(DEMO_PASSWORD),
-      createdAt: now,
-      updatedAt: now,
-    });
-  }
+  const [published] = await db.select().from(pages).where(eq(pages.handle, DEMO_HANDLE));
+  if (published) return;
+  const userId = ownerUserId;
 
   const pageId = newId("page");
   const design = {

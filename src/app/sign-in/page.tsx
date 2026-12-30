@@ -39,9 +39,6 @@ export default function SignInPage() {
         {mode === "in" ? "Create account" : "Sign in"}
       </button>
       {error ? <p className="mt-3 text-sm">{error}</p> : null}
-      {process.env.NODE_ENV === "production" ? null : (
-        <p className="mt-6 text-xs text-[var(--muted)]">Demo: demo@dxica.local / demo-dxica</p>
-      )}
     </main>
   );
 }

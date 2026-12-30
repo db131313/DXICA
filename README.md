@@ -9,7 +9,7 @@ npm install
 npm run dev
 ```
 
-The app is served on the host in `APP_DOMAIN`, including a public hostname with no custom port. When `APP_DOMAIN` is unset or still `localhost:3000`, a deployment host that is not a page host also serves the app. Pages are `handle.localhost:3000`. Local development seeds a demo login, `demo@dxica.local` / `demo-dxica`. Production does not create that login.
+The app is served on the host in `APP_DOMAIN`, including a public hostname with no custom port. When `APP_DOMAIN` is unset or still `localhost:3000`, a deployment host that is not a page host also serves the app. Pages are `handle.localhost:3000`. Local development seeds a demo account and prints its password to the server console at startup. Production does not create that login.
 
 With no API keys, `npm run dev` starts Next.js and the Inngest dev server, stores data in `./.data/pg`, and uses local stand-ins:
 

@@ -9,7 +9,7 @@
 - Local billing switches the plan immediately. Local domains use simulated DNS records and move from Waiting for DNS to Verifying to Live when checked.
 - Custom CSS is Pro. Locally, Upgrade is offered when that control is used.
 - Published pages render with the same React components as the editor. The renderer is a client component so selection works in the editor.
-- Local development seeds `demo@dxica.local` / `demo-dxica` and the page at `demo.localhost:3000`. Production does not create that login. If the account is already in a production database, its password is replaced with a random value that is not in the repo.
+- Local development seeds `demo@dxica.local` and the page at `demo.localhost:3000`. The demo password is generated at startup, stored only under the local data directory, and printed only to the local server console. Production does not create that login. If the account is already in a production database, its password is replaced with a random value that is not printed and is not in the repo.
 - Admin reports default to `ADMIN_EMAIL=admin@localhost` only outside production. In production the inbox stays hidden when `ADMIN_EMAIL` is unset.
 - `PAGES_DOMAIN` locally is `localhost:3000`, so pages are `handle.localhost:3000`.
 - Platform shortcut chips prefill the handle field. They are not a separate required step.
