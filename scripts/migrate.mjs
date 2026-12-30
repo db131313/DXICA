@@ -1,15 +1,20 @@
 import { readdir, readFile } from "node:fs/promises";
 import pg from "pg";
 
-const url = process.env.DATABASE_URL?.trim() ?? "";
-const files = (await readdir("migrations").catch(() => []))
-  .filter((file) => file.endsWith(".sql"))
-  .sort();
+const url = process.env.NETLIFY_DB_URL?.trim() || process.env.DATABASE_URL?.trim() || "";
+const dirs = ["migrations", "netlify/database/migrations"];
+const files = [];
+for (const dir of dirs) {
+  const names = (await readdir(dir).catch(() => [])).filter((file) => file.endsWith(".sql"));
+  for (const name of names) files.push({ dir, name });
+}
+files.sort((a, b) => a.name.localeCompare(b.name));
 if (url === "" || files.length === 0) {
   console.log("migrate: nothing to do");
   process.exit(0);
 }
 
+const seen = new Set();
 const client = new pg.Client({ connectionString: process.env.DATABASE_URL_UNPOOLED?.trim() || url });
 await client.connect();
 try {
@@ -19,13 +24,15 @@ try {
     "create table if not exists schema_migrations (name text primary key, applied_at timestamptz not null default now())",
   );
   const done = new Set((await client.query("select name from schema_migrations")).rows.map((row) => row.name));
-  for (const file of files.filter((name) => !done.has(name))) {
+  for (const file of files) {
+    if (seen.has(file.name) || done.has(file.name)) continue;
+    seen.add(file.name);
     await client.query("begin");
     try {
-      await client.query(await readFile(`migrations/${file}`, "utf8"));
-      await client.query("insert into schema_migrations (name) values ($1)", [file]);
+      await client.query(await readFile(`${file.dir}/${file.name}`, "utf8"));
+      await client.query("insert into schema_migrations (name) values ($1)", [file.name]);
       await client.query("commit");
-      console.log(`migrate: applied ${file}`);
+      console.log(`migrate: applied ${file.name}`);
     } catch (error) {
       await client.query("rollback");
       throw error;

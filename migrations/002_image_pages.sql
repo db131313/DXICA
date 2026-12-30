@@ -1,0 +1,15 @@
+ALTER TABLE "pages" ADD COLUMN IF NOT EXISTS "query" text NOT NULL DEFAULT '';
+ALTER TABLE "pages" ADD COLUMN IF NOT EXISTS "pageTitle" text NOT NULL DEFAULT '';
+ALTER TABLE "pages" ADD COLUMN IF NOT EXISTS "styleTouched" boolean NOT NULL DEFAULT false;
+ALTER TABLE "pages" ADD COLUMN IF NOT EXISTS "cardOrder" jsonb NOT NULL DEFAULT '[]'::jsonb;
+ALTER TABLE "pages" ADD COLUMN IF NOT EXISTS "lastRefreshAt" timestamptz;
+ALTER TABLE "pages" ADD COLUMN IF NOT EXISTS "lastManualSearchAt" timestamptz;
+ALTER TABLE "items" ADD COLUMN IF NOT EXISTS "imageUrl" text NOT NULL DEFAULT '';
+ALTER TABLE "items" ADD COLUMN IF NOT EXISTS "thumbUrl" text NOT NULL DEFAULT '';
+ALTER TABLE "items" ADD COLUMN IF NOT EXISTS "imageWidth" integer;
+ALTER TABLE "items" ADD COLUMN IF NOT EXISTS "imageHeight" integer;
+ALTER TABLE "items" ADD COLUMN IF NOT EXISTS "aspect" real NOT NULL DEFAULT 1;
+ALTER TABLE "items" ADD COLUMN IF NOT EXISTS "hidden" boolean NOT NULL DEFAULT false;
+ALTER TABLE "items" ADD COLUMN IF NOT EXISTS "sortOrder" integer NOT NULL DEFAULT 0;
+ALTER TABLE "items" ADD COLUMN IF NOT EXISTS "styleOverrides" jsonb NOT NULL DEFAULT '{}'::jsonb;
+ALTER TABLE "items" ADD COLUMN IF NOT EXISTS "imageHash" text NOT NULL DEFAULT '';

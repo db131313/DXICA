@@ -4,7 +4,7 @@ import { request as httpsRequest } from "node:https";
 import { LIMITS } from "../config/limits";
 import { assertPublicHttpUrl, isBlockedIp } from "./ssrf";
 
-const USER_AGENT = "DXICABot/1.0 (+https://dxica.local/bot)";
+const USER_AGENT = "DXICABot/1.0 (https://dxica.local/bot; public page reader)";
 const hostTimes = new Map<string, number>();
 const robotsCache = new Map<string, { fetchedAt: number; body: string }>();
 

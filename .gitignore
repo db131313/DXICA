@@ -28,6 +28,7 @@
 # local data
 /.data
 /.pglite
+/.netlify
 
 # misc
 .DS_Store

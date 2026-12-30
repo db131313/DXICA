@@ -1,28 +1,15 @@
 # Decisions
 
-- The earlier Vite + React prototype on `main` (Firebase auth, image search, dnd-kit) was replaced. The brief asks for Next.js 16 in an empty folder, so the Vite app is not kept beside the new one.
-- Cache Components are off so published pages can use the ISR model in the brief (`generateStaticParams` returns `[]`, `revalidate = 3600`).
-- With no `DATABASE_URL`, PGlite lives in `./.pglite`. The app applies additive files in `migrations/` at startup. A published host uses the Postgres database declared in `cursor-app.json` and does not write the app folder. Uploads, the signing secret, and the local demo password are stored in that database.
-- Anonymous drafts use a signed, host-only `dxica_draft` cookie.
-- The first keyword search runs in-process so sample results can appear within 5 seconds. Later refreshes use the same pipeline, and Inngest owns the 15-minute schedule.
-- Without API keys, connectors return labelled sample data. Keyword fixtures include a same-name stranger so personal-page scoring can be checked locally.
-- Local billing switches the plan immediately. Local domains use simulated DNS records and move from Waiting for DNS to Verifying to Live when checked.
-- Custom CSS is Pro. Locally, Upgrade is offered when that control is used.
-- Published pages render with the same React components as the editor. The renderer is a client component so selection works in the editor.
-- Local development seeds `demo@dxica.local` and the page at `demo.localhost:3000`. The demo password is generated at startup, stored in the database, and printed only to the local server console. Production does not create that login. If the account is already in a production database, its password is replaced with a random value that is not printed and is not in the repo.
-- Admin reports default to `ADMIN_EMAIL=admin@localhost` only outside production. In production the inbox stays hidden when `ADMIN_EMAIL` is unset.
-- `PAGES_DOMAIN` locally is `localhost:3000`, so pages are `handle.localhost:3000`.
-- Platform shortcut chips prefill the handle field. They are not a separate required step.
-- Match my photo locally applies a paper palette when color extraction is unavailable.
-- Direct `/sites/*` requests on the app host return 404.
-- The brief’s 5 searches an hour stays in the config. Outside production the cap is higher so local runs and Playwright can finish the acceptance checks.
-- Identity overlap uses “What do you do?” only. The person’s name is not counted again as keyword overlap, so a same-name mention cannot reach a personal page on the name alone.
-- Local downgrade starts the same 7-day grace as Stripe. Pro and the custom domain stay until the grace ends, then the page returns to its free address.
-- The app is served on whatever host `APP_DOMAIN` is set to, including a public hostname with no port. `localhost` still serves the app for local runs. When `APP_DOMAIN` is unset or still `localhost:3000`, any request host that is not localhost, not a `*.localhost` page host, and not a `PAGES_DOMAIN` host also serves the app, because a preview hostname is not known ahead of time. Published handle hosts still render pages. A host with no page returns 404 only when it is a page host. `/sites/*` on an app host returns 404. “Made with DXICA” links to `APP_URL`, or to the origin built from `APP_DOMAIN`.
-- A production process with no `DATABASE_URL` and no `BETTER_AUTH_SECRET` is a no-key preview. It stores a signing secret in the database, shows the start page, and returns keyword results labelled “Sample data”. The secret is not written in the source. A published host receives `DATABASE_URL` from its declared database and can use the stored signing secret when `BETTER_AUTH_SECRET` is unset.
-- Published profile JSON-LD escapes `<`, `>`, and `&` so a name or bio cannot close the script tag.
-- Mastodon and other JSON fetches resolve DNS, reject private addresses, and connect only to the checked public IP. Image copies use the same check, including unspecified and IPv4-mapped IPv6 addresses.
-- Design values are checked before they are written into the page style element. Feed and block links keep only http, https, or same-site paths.
-- Searching again on a draft uses the same hourly search cap as the first search. Anonymous searches also share a daily cap, so a new draft cookie or a changed forwarded-address header cannot raise the budget.
-- Uploads larger than 5 MB are rejected before they are stored.
-- Sample images are generated drawings, not photographs, so the app can run with no image API.
+- This prompt replaces the earlier personal-page product. Auth, ownership checks, Stripe webhook idempotency, SSRF guards, rate limits, the signed draft cookie and PGlite stay. The interface, sample data, Vercel hosting and Inngest jobs are gone.
+- Pages live at `APP_DOMAIN/name`. Subdomains are not used. `src/proxy.ts` maps a custom domain to that page and blocks app routes on that host.
+- Local data uses PGlite in `./.data/pg`. On Netlify the app uses Netlify Database. Images use Netlify Blobs when that runtime is present, and files in `./.data/uploads` otherwise.
+- Jobs run from a local interval outside production. On Netlify, the scheduled function lists due pages and starts a background function for each page. `/api/jobs` requires `x-dxica-job`.
+- Anonymous drafts use the existing signed HttpOnly cookie. Unclaimed drafts older than 7 days are deleted. Publishing claims the draft onto the new account.
+- With no keys, Wikimedia Commons search and GDELT were rate-limited on 30 December 2026. Wikipedia page images are used as another keyless public source so "ocean" and "Lisbon food" can still fill with real pictures. Mastodon status search returned no public results without a token, so a keyword search falls back to the public hashtag timeline for the first word. Failed sources are skipped and logged. Nothing is invented.
+- Social thumbnails are copied to storage as WebP when the fetch succeeds. If the copy fails, the original image URL stays.
+- Own domains go through `DomainProvider`. Netlify replaces the whole alias list, so reads and writes run under a process lock. The alias list stops at 45 and emails `ADMIN_EMAIL`. Locally, DNS checks are simulated.
+- Without Stripe keys, Upgrade switches the plan locally. That path throws in production. Only a verified Stripe webhook changes the plan in production, and a repeated event id does nothing.
+- Google sign-in stays available when `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` are set. Email and password remain the required account path.
+- The style panel opens on the right. On a narrow screen it sits at the bottom, matching the reference layout.
+- A user-typed website is fetched with `robots.txt`, public DNS checks, and size and time limits. Public APIs are called from the server with the same address checks.
+- Search results are saved as each source answers, then reordered so sources mix. A refresh updates found fields and leaves styles, edits, order and hidden cards alone. An empty or failed refresh removes nothing.

@@ -1,0 +1,97 @@
+import { LIMITS } from "@/config/limits";
+import { postJson } from "./http";
+import type { FoundCard } from "./types";
+
+type SerperImage = { title?: string; imageUrl?: string; imageWidth?: number; imageHeight?: number; thumbnailUrl?: string; domain?: string; link?: string };
+type SerperNews = { title?: string; link?: string; imageUrl?: string; source?: string };
+type SerperVideo = { title?: string; link?: string; imageUrl?: string; source?: string };
+type SerperWeb = { title?: string; link?: string; snippet?: string };
+
+async function serper<T>(path: string, q: string, key: string, signal: AbortSignal): Promise<T> {
+  return postJson<T>(`https://google.serper.dev/${path}`, { q, num: 40 }, signal, { "X-API-KEY": key });
+}
+
+export async function serperImages(q: string, key: string, signal: AbortSignal): Promise<FoundCard[]> {
+  const data = await serper<{ images?: SerperImage[] }>("images", q, key, signal);
+  return (data.images ?? []).slice(0, LIMITS.keywordImageLimit).map((row, index) => ({
+    sourceType: "serper-images",
+    externalId: row.link ?? row.imageUrl ?? `${q}:${index}`,
+    kind: "image" as const,
+    url: row.link ?? row.imageUrl ?? "",
+    title: row.title ?? q,
+    by: row.domain ?? "",
+    img: row.imageUrl ?? row.thumbnailUrl ?? "",
+    thumb: row.thumbnailUrl ?? row.imageUrl ?? "",
+    width: row.imageWidth,
+    height: row.imageHeight,
+    ar: row.imageWidth && row.imageHeight ? row.imageWidth / row.imageHeight : 1,
+  })).filter((card) => card.url && card.img);
+}
+
+export async function serperNews(q: string, key: string, signal: AbortSignal): Promise<FoundCard[]> {
+  const data = await serper<{ news?: SerperNews[] }>("news", q, key, signal);
+  return (data.news ?? []).map((row, index) => ({
+    sourceType: "serper-news",
+    externalId: row.link ?? `${q}:news:${index}`,
+    kind: "news" as const,
+    url: row.link ?? "",
+    title: row.title ?? q,
+    by: row.source ?? "",
+    img: row.imageUrl ?? "",
+    thumb: row.imageUrl ?? "",
+    ar: 1.6,
+  })).filter((card) => card.url);
+}
+
+export async function serperVideos(q: string, key: string, signal: AbortSignal): Promise<FoundCard[]> {
+  const data = await serper<{ videos?: SerperVideo[] }>("videos", q, key, signal);
+  return (data.videos ?? []).map((row, index) => ({
+    sourceType: "serper-videos",
+    externalId: row.link ?? `${q}:video:${index}`,
+    kind: "video" as const,
+    url: row.link ?? "",
+    title: row.title ?? q,
+    by: row.source ?? "",
+    img: row.imageUrl ?? "",
+    thumb: row.imageUrl ?? "",
+    ar: 1.6,
+  })).filter((card) => card.url);
+}
+
+export async function serperWeb(q: string, key: string, signal: AbortSignal): Promise<FoundCard[]> {
+  const data = await serper<{ organic?: SerperWeb[] }>("search", q, key, signal);
+  return (data.organic ?? []).map((row, index) => ({
+    sourceType: "serper-web",
+    externalId: row.link ?? `${q}:web:${index}`,
+    kind: "article" as const,
+    url: row.link ?? "",
+    title: row.title ?? q,
+    by: row.snippet ?? "",
+    img: "",
+    thumb: "",
+    ar: 1,
+  })).filter((card) => card.url);
+}
+
+const ACCOUNT_SITES: Record<string, string> = {
+  instagram: "instagram.com",
+  tiktok: "tiktok.com",
+  x: "x.com",
+  youtube: "youtube.com",
+  pinterest: "pinterest.com",
+  reddit: "reddit.com",
+};
+
+export function accountQuery(platform: string, handle: string): string {
+  const site = ACCOUNT_SITES[platform] ?? platform;
+  return `site:${site} "${handle}"`;
+}
+
+export function belongsToAccount(card: FoundCard, platform: string, handle: string): boolean {
+  const needle = handle.replace(/^@/, "").toLowerCase();
+  const hay = `${card.url} ${card.title} ${card.by}`.toLowerCase();
+  if (!hay.includes(needle)) return false;
+  if (platform === "x") return /(?:x|twitter)\.com\//.test(card.url.toLowerCase());
+  const site = ACCOUNT_SITES[platform];
+  return site ? card.url.toLowerCase().includes(site) : true;
+}

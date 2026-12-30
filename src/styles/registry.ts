@@ -1,90 +1,179 @@
-export const PROPERTY_GROUPS = [
-  "type",
-  "color",
-  "background",
-  "border",
-  "effects",
-  "space",
-  "motion",
-  "states",
-] as const;
+export const LAYOUTS = ["rows", "grid", "columns", "bento", "orbit", "drum", "helix", "swell", "tunnel", "deck"] as const;
+export type LayoutId = (typeof LAYOUTS)[number];
 
-export type PropertyGroup = (typeof PROPERTY_GROUPS)[number];
+export const TONES = {
+  None: "none",
+  Mono: "grayscale(1) contrast(1.1)",
+  Warm: "sepia(.35) saturate(1.3)",
+  Cold: "hue-rotate(-14deg) saturate(.8) brightness(1.05)",
+  Vivid: "saturate(1.7) contrast(1.08)",
+  Faded: "contrast(.78) brightness(1.14) saturate(.75)",
+} as const;
 
-export const BLOCK_TYPES = [
-  "header",
-  "feed",
-  "item",
-  "gallery",
-  "video",
-  "text",
-  "link",
-  "social",
-  "embed",
-  "quote",
-  "stats",
-  "divider",
-  "spacer",
-] as const;
-
-export type BlockType = (typeof BLOCK_TYPES)[number];
-
-export const PAGE_SLOTS = [
-  "background",
-  "container",
-  "header",
-  "avatar",
-  "name",
-  "bio",
-  "socialLinks",
-  "footer",
-] as const;
-
-export const CARD_SLOTS = ["frame", "media", "title", "text", "meta", "sourceIcon", "button"] as const;
-
-const ALL: PropertyGroup[] = [...PROPERTY_GROUPS];
-const TEXT: PropertyGroup[] = ["type", "color", "effects", "space", "motion", "states"];
-const BOX: PropertyGroup[] = ["color", "background", "border", "effects", "space", "motion"];
-
-export type SlotDef = { id: string; groups: PropertyGroup[]; useful: string[] };
-
-export type BlockDef = { type: BlockType; slots: SlotDef[] };
-
-function slot(id: string, groups: PropertyGroup[], useful: string[]): SlotDef {
-  return { id, groups, useful };
-}
-
-export const pageRegistry: SlotDef[] = [
-  slot("background", ["color", "background", "effects"], ["background", "color"]),
-  slot("container", BOX, ["padding", "width", "gap"]),
-  slot("header", [...BOX, "type"], ["padding", "background"]),
-  slot("avatar", BOX, ["radius", "width", "shape"]),
-  slot("name", TEXT, ["fontFamily", "fontSize", "color"]),
-  slot("bio", TEXT, ["fontFamily", "fontSize", "color"]),
-  slot("socialLinks", [...BOX, "states"], ["gap", "color"]),
-  slot("footer", TEXT, ["fontSize", "color"]),
+export const BGS = [
+  "#0c0c0d",
+  "#ffffff",
+  "#f3f0e8",
+  "#d9e4dd",
+  "#e9484a",
+  "#1d2bd8",
+  "#141414",
+  "radial-gradient(circle at 50% 45%,#2b3350,#07080d 70%)",
+  "linear-gradient(160deg,#ffb48f,#e65f8e 50%,#5b3fb8)",
 ];
 
-export const blockRegistry: Record<BlockType, BlockDef> = {
-  header: { type: "header", slots: [slot("frame", ALL, ["padding", "background"]), slot("title", TEXT, ["fontSize", "fontFamily"]), slot("text", TEXT, ["fontSize", "color"])] },
-  feed: { type: "feed", slots: [slot("frame", BOX, ["gap", "padding"]), slot("media", BOX, ["aspectRatio", "radius"]), slot("title", TEXT, ["fontSize", "fontFamily"]), slot("text", TEXT, ["fontSize", "lineClamp"]), slot("meta", TEXT, ["fontSize", "color"]), slot("sourceIcon", BOX, ["width", "color"]), slot("button", [...BOX, "states"], ["background", "radius"])] },
-  item: { type: "item", slots: [slot("frame", ALL, ["padding", "background", "radius"]), slot("media", BOX, ["aspectRatio", "objectFit"]), slot("title", TEXT, ["fontSize", "fontFamily", "color"]), slot("text", TEXT, ["fontSize", "lineClamp"]), slot("meta", TEXT, ["fontSize", "color"]), slot("sourceIcon", BOX, ["width"]), slot("button", [...BOX, "states"], ["background", "color"])] },
-  gallery: { type: "gallery", slots: [slot("frame", BOX, ["gap"]), slot("media", BOX, ["aspectRatio", "radius"])] },
-  video: { type: "video", slots: [slot("frame", BOX, ["radius", "padding"]), slot("media", BOX, ["aspectRatio"]), slot("title", TEXT, ["fontSize"])] },
-  text: { type: "text", slots: [slot("frame", BOX, ["padding"]), slot("text", TEXT, ["fontSize", "fontFamily", "color"])] },
-  link: { type: "link", slots: [slot("frame", BOX, ["padding"]), slot("button", [...BOX, "states", "type"], ["background", "color", "radius"])] },
-  social: { type: "social", slots: [slot("frame", BOX, ["gap"]), slot("button", [...BOX, "states"], ["background", "radius"])] },
-  embed: { type: "embed", slots: [slot("frame", BOX, ["radius", "padding"]), slot("button", [...BOX, "states"], ["background"])] },
-  quote: { type: "quote", slots: [slot("frame", BOX, ["padding", "background"]), slot("text", TEXT, ["fontSize", "fontFamily"]), slot("meta", TEXT, ["fontSize", "color"])] },
-  stats: { type: "stats", slots: [slot("frame", BOX, ["gap", "padding"]), slot("title", TEXT, ["fontSize"]), slot("text", TEXT, ["fontSize", "color"])] },
-  divider: { type: "divider", slots: [slot("frame", ["border", "space", "color"], ["color", "margin"])] },
-  spacer: { type: "spacer", slots: [slot("frame", ["space"], ["height"])] },
+export const BASE_FONTS = {
+  Sans: '"Schibsted Grotesk",sans-serif',
+  Serif: '"Instrument Serif",serif',
+  Mono: '"Space Mono",monospace',
+  Poster: "Anton,sans-serif",
+  Hand: "Caveat,cursive",
+} as const;
+
+export const MORE_FONTS = [
+  "Abril Fatface", "Archivo Black", "Bebas Neue", "Cabin", "Cardo", "Cormorant Garamond", "DM Sans", "DM Serif Display",
+  "EB Garamond", "Fira Sans", "Fraunces", "IBM Plex Sans", "IBM Plex Serif", "Inconsolata", "Inter", "Josefin Sans",
+  "Karla", "Lato", "Libre Baskerville", "Libre Franklin", "Lora", "Manrope", "Merriweather", "Montserrat",
+  "Nunito", "Oswald", "Outfit", "Playfair Display", "Poppins", "PT Serif", "Raleway", "Roboto", "Rubik",
+  "Source Sans 3", "Source Serif 4", "Space Grotesk", "Syne", "Work Sans", "Young Serif", "Zilla Slab",
+] as const;
+
+export type PageDesign = {
+  layout: LayoutId;
+  size: number;
+  gap: number;
+  r: number;
+  bw: number;
+  bc: string;
+  tone: keyof typeof TONES;
+  shadow: number;
+  bg: string;
+  bgImage: string;
+  bgPattern: string;
+  hover: string;
+  speed: number;
+  cap: "never" | "hover" | "always";
+  parts: "both" | "title" | "source";
+  font: string;
+  ts: number;
+  tw: number;
+  tc: string;
+  ta: "left" | "center" | "right";
+  tp: "start" | "center" | "end";
+  tb: "none" | "fade" | "blur" | "solid" | "light";
+  tcase: "none" | "uppercase" | "lowercase";
+  opacity: number;
+  blend: string;
+  tilt: number;
+  mask: string;
+  tracking: number;
+  leading: number;
 };
 
-export function allSelectableSlots(): { owner: string; slot: string }[] {
-  const rows = pageRegistry.map((entry) => ({ owner: "page", slot: entry.id }));
-  for (const block of Object.values(blockRegistry)) {
-    for (const entry of block.slots) rows.push({ owner: block.type, slot: entry.id });
-  }
-  return rows;
+export const LOOK_KEYS = ["r", "bw", "bc", "tone", "shadow", "opacity", "blend", "tilt", "mask"] as const;
+export const TEXT_KEYS = ["cap", "parts", "font", "ts", "tw", "tc", "ta", "tp", "tb", "tcase", "tracking", "leading"] as const;
+export const CARD_KEYS = [...LOOK_KEYS, ...TEXT_KEYS];
+
+export function defaultDesign(): PageDesign {
+  return {
+    layout: "rows",
+    size: 220,
+    gap: 6,
+    r: 0,
+    bw: 0,
+    bc: "#ffffff",
+    tone: "None",
+    shadow: 0,
+    bg: BGS[0]!,
+    bgImage: "",
+    bgPattern: "",
+    hover: "zoom",
+    speed: 1,
+    cap: "never",
+    parts: "both",
+    font: "Sans",
+    ts: 14,
+    tw: 500,
+    tc: "#ffffff",
+    ta: "left",
+    tp: "end",
+    tb: "fade",
+    tcase: "none",
+    opacity: 1,
+    blend: "normal",
+    tilt: 0,
+    mask: "none",
+    tracking: 0,
+    leading: 1.15,
+  };
+}
+
+export function fontStack(name: string): string {
+  if (name in BASE_FONTS) return BASE_FONTS[name as keyof typeof BASE_FONTS];
+  if ((MORE_FONTS as readonly string[]).includes(name)) return `"${name}",sans-serif`;
+  return BASE_FONTS.Sans;
+}
+
+export function sanitizeDesign(input: unknown): PageDesign {
+  const base = defaultDesign();
+  if (!input || typeof input !== "object") return base;
+  const raw = input as Record<string, unknown>;
+  const next = { ...base };
+  if (typeof raw.layout === "string" && (LAYOUTS as readonly string[]).includes(raw.layout)) next.layout = raw.layout as LayoutId;
+  const num = (key: keyof PageDesign, min: number, max: number) => {
+    const value = raw[key];
+    if (typeof value === "number" && Number.isFinite(value)) (next[key] as number) = Math.min(max, Math.max(min, value));
+  };
+  num("size", 110, 420);
+  num("gap", 0, 48);
+  num("r", 0, 100);
+  num("bw", 0, 16);
+  num("shadow", 0, 80);
+  num("speed", 0, 4);
+  num("ts", 10, 64);
+  num("tw", 100, 900);
+  num("opacity", 0.1, 1);
+  num("tilt", -20, 20);
+  num("tracking", -2, 12);
+  num("leading", 0.8, 2);
+  if (typeof raw.bc === "string" && /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.test(raw.bc)) next.bc = raw.bc;
+  if (typeof raw.tc === "string" && /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.test(raw.tc)) next.tc = raw.tc;
+  if (typeof raw.tone === "string" && raw.tone in TONES) next.tone = raw.tone as PageDesign["tone"];
+  if (typeof raw.bg === "string" && raw.bg.length < 400 && !/url\s*\(|expression|javascript:/i.test(raw.bg)) next.bg = raw.bg;
+  if (typeof raw.bgImage === "string" && (/^https?:\/\//.test(raw.bgImage) || raw.bgImage.startsWith("/api/uploads/"))) next.bgImage = raw.bgImage;
+  if (typeof raw.bgPattern === "string" && ["", "dots", "grid", "diagonal"].includes(raw.bgPattern)) next.bgPattern = raw.bgPattern;
+  if (typeof raw.hover === "string" && ["zoom", "none", "lift"].includes(raw.hover)) next.hover = raw.hover;
+  if (raw.cap === "never" || raw.cap === "hover" || raw.cap === "always") next.cap = raw.cap;
+  if (raw.parts === "both" || raw.parts === "title" || raw.parts === "source") next.parts = raw.parts;
+  if (typeof raw.font === "string" && (raw.font in BASE_FONTS || (MORE_FONTS as readonly string[]).includes(raw.font))) next.font = raw.font;
+  if (raw.ta === "left" || raw.ta === "center" || raw.ta === "right") next.ta = raw.ta;
+  if (raw.tp === "start" || raw.tp === "center" || raw.tp === "end") next.tp = raw.tp;
+  if (raw.tb === "none" || raw.tb === "fade" || raw.tb === "blur" || raw.tb === "solid" || raw.tb === "light") next.tb = raw.tb;
+  if (raw.tcase === "none" || raw.tcase === "uppercase" || raw.tcase === "lowercase") next.tcase = raw.tcase;
+  if (typeof raw.blend === "string" && ["normal", "multiply", "screen", "overlay", "darken", "lighten"].includes(raw.blend)) next.blend = raw.blend;
+  if (typeof raw.mask === "string" && ["none", "circle", "squircle"].includes(raw.mask)) next.mask = raw.mask;
+  return next;
+}
+
+export function cardCss(design: PageDesign, over: Record<string, unknown> = {}): Record<string, string> {
+  const v = { ...design, ...sanitizeDesign({ ...design, ...over }) };
+  return {
+    "--r": v.mask === "circle" || v.r >= 100 ? "50%" : v.mask === "squircle" ? "28%" : `${v.r}px`,
+    "--bw": `${v.bw}px`,
+    "--bc": v.bc,
+    "--tone": TONES[v.tone] ?? "none",
+    "--sh": v.shadow ? `0 ${v.shadow / 3}px ${v.shadow}px #000000a6` : "none",
+    "--ts": `${v.ts}px`,
+    "--tw": String(v.tw),
+    "--tc": v.tc,
+    "--ta": v.ta,
+    "--tp": v.tp,
+    "--tf": fontStack(v.font),
+    "--tcase": v.tcase,
+    opacity: String(v.opacity),
+    mixBlendMode: v.blend,
+    "--tilt": `${v.tilt}deg`,
+    letterSpacing: `${v.tracking}px`,
+    lineHeight: String(v.leading),
+  };
 }

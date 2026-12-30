@@ -28,7 +28,7 @@ describe("ownership", () => {
       { id: "user-a", name: "A", email: "a@example.com", emailVerified: true, createdAt: now, updatedAt: now },
       { id: "user-b", name: "B", email: "b@example.com", emailVerified: true, createdAt: now, updatedAt: now },
     ]);
-    const created = await createDraftPage({ keywords: "Alpha", owner: a });
+    const created = await createDraftPage({ query: "Alpha", owner: a });
     expect(await getOwnedPage(created.pageId, a)).toBeTruthy();
     expect(await getOwnedPage(created.pageId, b)).toBeNull();
     expect(await getPageBundle(created.pageId, b)).toBeNull();
@@ -38,15 +38,15 @@ describe("ownership", () => {
     const { createDraftPage, getOwnedPage } = await import("./pages");
     const one = { kind: "draft" as const, token: "one", tokenHash: "hash-one" };
     const two = { kind: "draft" as const, token: "two", tokenHash: "hash-two" };
-    const created = await createDraftPage({ keywords: "Beta", owner: one });
+    const created = await createDraftPage({ query: "Beta", owner: one });
     expect(await getOwnedPage(created.pageId, one)).toBeTruthy();
     expect(await getOwnedPage(created.pageId, two)).toBeNull();
   });
 
-  it("stops user A from reading or changing user B's source, item, block, or domain", async () => {
-    const { createDraftPage, getOwnedBlock, getOwnedDomain, getOwnedItem, getOwnedSource, updateItemOverrides, updatePageDesign } = await import("./pages");
+  it("stops user A from reading or changing user B's source, item, or domain", async () => {
+    const { createDraftPage, getOwnedDomain, getOwnedItem, getOwnedSource, updateItemOverrides, updatePageDesign } = await import("./pages");
     const { requireDb } = await import("../db/holder");
-    const { blocks, domains, items, sources, user } = await import("../db/schema");
+    const { domains, items, sources, user } = await import("../db/schema");
     const { newId } = await import("../ids");
     const db = requireDb();
     const now = new Date();
@@ -56,9 +56,8 @@ describe("ownership", () => {
     ]);
     const owner = { kind: "user" as const, userId: "user-c", email: "c@example.com" };
     const stranger = { kind: "user" as const, userId: "user-d", email: "d@example.com" };
-    const created = await createDraftPage({ keywords: "Owned", owner });
+    const created = await createDraftPage({ query: "Owned", owner });
     const [source] = await db.select().from(sources).where((await import("drizzle-orm")).eq(sources.pageId, created.pageId));
-    const [block] = await db.select().from(blocks).where((await import("drizzle-orm")).eq(blocks.pageId, created.pageId));
     const itemId = newId("item");
     await db.insert(items).values({
       id: itemId,
@@ -87,7 +86,6 @@ describe("ownership", () => {
     expect(await getOwnedSource(created.pageId, source!.id, owner)).toBeTruthy();
     expect(await getOwnedSource(created.pageId, source!.id, stranger)).toBeNull();
     expect(await getOwnedItem(created.pageId, itemId, stranger)).toBeNull();
-    expect(await getOwnedBlock(created.pageId, block!.id, stranger)).toBeNull();
     expect(await getOwnedDomain(created.pageId, domainId, stranger)).toBeNull();
     expect(await updateItemOverrides(created.pageId, itemId, stranger, { title: "Stolen" })).toBeNull();
     expect(await updatePageDesign(created.pageId, stranger, { keywords: "Stolen" })).toBeNull();

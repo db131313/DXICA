@@ -6,7 +6,7 @@ import { downgradeLocal, openPortal, startCheckout } from "@/server/services/bil
 import { featureFlags } from "@/server/env";
 
 const schema = z.object({
-  action: z.enum(["checkout", "portal", "downgrade"]),
+  action: z.enum(["checkout", "portal", "downgrade"]).optional(),
   interval: z.enum(["month", "year"]).optional(),
 });
 
@@ -17,7 +17,7 @@ export async function POST(request: Request) {
   const parsed = schema.safeParse(await request.json());
   if (!parsed.success) return NextResponse.json({ error: "Unknown billing action." }, { status: 400 });
   try {
-    if (parsed.data.action === "checkout") {
+    if (!parsed.data.action || parsed.data.action === "checkout") {
       return NextResponse.json(await startCheckout(user.userId, parsed.data.interval ?? "month"));
     }
     if (parsed.data.action === "portal") return NextResponse.json(await openPortal(user.userId));

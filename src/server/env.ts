@@ -9,34 +9,33 @@ const optional = z.string().optional().transform((value) => {
 const schema = z.object({
   NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
   APP_DOMAIN: optional,
-  PAGES_DOMAIN: optional,
   APP_URL: optional,
   BETTER_AUTH_SECRET: optional,
   BETTER_AUTH_URL: optional,
   DRAFT_COOKIE_SECRET: optional,
   DATABASE_URL: optional,
+  NETLIFY_DB_URL: optional,
+  NETLIFY: optional,
+  NETLIFY_SITE_ID: optional,
+  SITE_ID: optional,
+  NETLIFY_AUTH_TOKEN: optional,
+  NETLIFY_SITE_NAME: optional,
+  SERPER_API_KEY: optional,
+  APIFY_TOKEN: optional,
+  GITHUB_TOKEN: optional,
   GOOGLE_CLIENT_ID: optional,
   GOOGLE_CLIENT_SECRET: optional,
-  FIRECRAWL_API_KEY: optional,
-  YOUTUBE_API_KEY: optional,
-  APIFY_TOKEN: optional,
-  X_BEARER_TOKEN: optional,
-  GITHUB_TOKEN: optional,
   STRIPE_SECRET_KEY: optional,
   STRIPE_WEBHOOK_SECRET: optional,
   STRIPE_PRICE_MONTHLY: optional,
   STRIPE_PRICE_YEARLY: optional,
-  VERCEL_TOKEN: optional,
-  VERCEL_PROJECT_ID: optional,
-  VERCEL_TEAM_ID: optional,
-  BLOB_READ_WRITE_TOKEN: optional,
   RESEND_API_KEY: optional,
   EMAIL_FROM: optional,
-  INNGEST_EVENT_KEY: optional,
-  INNGEST_SIGNING_KEY: optional,
   ADMIN_EMAIL: optional,
   SCRAPE_MONTHLY_BUDGET_USD: optional,
+  JOB_SECRET: optional,
   DXICA_DATA_DIR: optional,
+  URL: optional,
 });
 
 export type Env = z.infer<typeof schema>;
@@ -54,43 +53,42 @@ export function isProduction(): boolean {
   return env().NODE_ENV === "production";
 }
 
-/** Local stand-ins may run only outside production. */
 export function allowLocalServices(): boolean {
   return !isProduction();
 }
 
-/**
- * A production process with no database URL and no auth secret is a no-key preview.
- * It can show the start page and labelled sample results.
- */
 export function isPublishedApp(): boolean {
   return (process.env.CURSOR_APP_ID?.trim() ?? "") !== "";
 }
 
 export function isKeylessPreview(): boolean {
-  return isProduction() && !env().DATABASE_URL && !env().BETTER_AUTH_SECRET && !isPublishedApp();
+  return isProduction() && !databaseUrl() && !env().BETTER_AUTH_SECRET && !isPublishedApp();
+}
+
+export function databaseUrl(): string | undefined {
+  return env().NETLIFY_DB_URL ?? env().DATABASE_URL;
 }
 
 export function appDomain(): string {
   return env().APP_DOMAIN ?? "localhost:3000";
 }
 
-export function pagesDomain(): string {
-  return env().PAGES_DOMAIN ?? "localhost:3000";
-}
-
 export function appUrl(): string {
-  return env().APP_URL ?? env().BETTER_AUTH_URL ?? originForDomain(appDomain());
+  return env().APP_URL ?? env().BETTER_AUTH_URL ?? env().URL ?? originForDomain(appDomain());
 }
 
 export function dataDir(): string {
   return env().DXICA_DATA_DIR ?? ".data";
 }
 
-const secretCache = globalThis as unknown as { dxicaSigningSecret?: string };
+const secretCache = globalThis as unknown as { dxicaSigningSecret?: string; dxicaJobSecret?: string };
 
 export function setSigningSecret(secret: string) {
   secretCache.dxicaSigningSecret = secret;
+}
+
+export function setJobSecret(secret: string) {
+  secretCache.dxicaJobSecret = secret;
 }
 
 export function authSecret(): string {
@@ -107,6 +105,12 @@ export function draftSecret(): string {
   return env().DRAFT_COOKIE_SECRET ?? authSecret();
 }
 
+export function jobSecret(): string {
+  const secret = env().JOB_SECRET ?? secretCache.dxicaJobSecret ?? env().BETTER_AUTH_SECRET ?? secretCache.dxicaSigningSecret;
+  if (secret) return secret;
+  throw new Error("Job secret is not ready. Call boot() first.");
+}
+
 export function monthlyBudgetUsd(): number {
   const raw = env().SCRAPE_MONTHLY_BUDGET_USD;
   const parsed = raw ? Number(raw) : 50;
@@ -116,22 +120,17 @@ export function monthlyBudgetUsd(): number {
 export function featureFlags() {
   const production = isProduction();
   const stripe = Boolean(env().STRIPE_SECRET_KEY && env().STRIPE_WEBHOOK_SECRET);
-  const domains = Boolean(env().VERCEL_TOKEN && env().VERCEL_PROJECT_ID);
-  const google = Boolean(env().GOOGLE_CLIENT_ID && env().GOOGLE_CLIENT_SECRET);
+  const domains = Boolean((env().NETLIFY_AUTH_TOKEN && (env().NETLIFY_SITE_ID || env().SITE_ID)));
   const email = Boolean(env().RESEND_API_KEY);
-  const blob = Boolean(env().BLOB_READ_WRITE_TOKEN);
-  const firecrawl = Boolean(env().FIRECRAWL_API_KEY);
-  const youtube = Boolean(env().YOUTUBE_API_KEY);
+  const serper = Boolean(env().SERPER_API_KEY);
   const apify = Boolean(env().APIFY_TOKEN);
-  const x = Boolean(env().X_BEARER_TOKEN);
+  const google = Boolean(env().GOOGLE_CLIENT_ID && env().GOOGLE_CLIENT_SECRET);
 
   if (production) {
     const missing: string[] = [];
     if (!stripe) missing.push("Stripe billing");
     if (!domains) missing.push("custom domains");
     if (!email) missing.push("email");
-    if (!blob) missing.push("Vercel Blob");
-    if (!firecrawl) missing.push("Firecrawl search");
     if (missing.length) {
       console.error(`DXICA: missing production keys, hiding features: ${missing.join(", ")}`);
     }
@@ -142,14 +141,10 @@ export function featureFlags() {
     local: allowLocalServices(),
     stripe: stripe || allowLocalServices(),
     domains: domains || allowLocalServices(),
-    google,
     email,
-    blob,
-    firecrawl,
-    youtube,
+    serper,
     apify,
-    x,
-    sampleData: !firecrawl && (allowLocalServices() || isKeylessPreview() || isPublishedApp()),
+    google,
     localBilling: !stripe && allowLocalServices(),
     localDomains: !domains && allowLocalServices(),
   };

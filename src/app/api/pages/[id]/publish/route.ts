@@ -6,76 +6,37 @@ import { isValidHandle } from "@/config/reserved";
 import { boot } from "@/server/boot";
 import { claimDraft, getOwnedPage } from "@/server/dal/pages";
 import { requireDb } from "@/server/db/holder";
-import { pages, pageVersions, sources } from "@/server/db/schema";
-import { newId, sha256 } from "@/server/ids";
-import { getOwner, getSessionUser, readDraftToken } from "@/server/owner";
-import { runSource } from "@/server/pipeline";
+import { pages } from "@/server/db/schema";
+import { getSessionUser, readDraftToken } from "@/server/owner";
+import { sha256 } from "@/server/ids";
+import { hitLimit } from "@/server/rate-limit";
 
-const schema = z.object({
+const bodySchema = z.object({
   handle: z.string().trim().toLowerCase(),
   rights: z.literal(true),
 });
 
 export async function POST(request: Request, context: { params: Promise<{ id: string }> }) {
   await boot();
+  const session = await getSessionUser();
+  if (!session) return NextResponse.json({ error: "Create an account to publish." }, { status: 401 });
+  const limit = await hitLimit(`publish:${session.userId}`, 10, 3600_000);
+  if (!limit.ok) return NextResponse.json({ error: "Publish limit reached. Try again later." }, { status: 429 });
+  const parsed = bodySchema.safeParse(await request.json());
+  if (!parsed.success) return NextResponse.json({ error: "Pick a name and confirm you can publish this page." }, { status: 400 });
+  if (!isValidHandle(parsed.data.handle)) return NextResponse.json({ error: "Use 3 to 30 letters, numbers or hyphens." }, { status: 400 });
   const { id } = await context.params;
-  const parsed = schema.safeParse(await request.json());
-  if (!parsed.success) {
-    return NextResponse.json({ error: "Confirm you have the right to publish this page, and choose a handle." }, { status: 400 });
-  }
-  if (!isValidHandle(parsed.data.handle)) {
-    return NextResponse.json({ error: "Handles are 3 to 30 characters: letters, numbers and inner hyphens." }, { status: 400 });
-  }
-  const user = await getSessionUser();
-  if (!user) return NextResponse.json({ error: "Sign in to publish.", needAuth: true }, { status: 401 });
-
-  let owner = await getOwner();
-  const token = await readDraftToken();
-  if (token) {
-    await claimDraft(id, sha256(token), user.userId);
-  }
-  owner = { kind: "user", userId: user.userId, email: user.email };
-  const page = await getOwnedPage(id, owner);
+  const draftToken = await readDraftToken();
+  if (draftToken) await claimDraft(id, sha256(draftToken), session.userId);
+  const page = await getOwnedPage(id, { kind: "user", userId: session.userId, email: session.email });
   if (!page) return NextResponse.json({ error: "Page not found." }, { status: 404 });
-
   const db = requireDb();
   const [taken] = await db.select().from(pages).where(eq(pages.handle, parsed.data.handle));
-  if (taken && taken.id !== id) {
-    return NextResponse.json({ error: "That handle is taken. Choose another." }, { status: 409 });
-  }
-
-  const pending = await db.select().from(sources).where(eq(sources.pageId, id));
-  for (const source of pending) {
-    if (source.pendingSignup) {
-      await db.update(sources).set({ pendingSignup: false }).where(eq(sources.id, source.id));
-      await runSource(source.id);
-    }
-  }
-
-  const versionId = newId("ver");
-  await db.insert(pageVersions).values({
-    id: versionId,
-    pageId: id,
-    snapshot: {
-      layout: page.layout,
-      themeId: page.themeId,
-      design: page.design,
-      customCss: page.customCss,
-      hideBadge: page.hideBadge,
-    },
-    createdAt: new Date(),
-  });
+  if (taken && taken.id !== id) return NextResponse.json({ error: "That name is taken." }, { status: 409 });
   await db
     .update(pages)
-    .set({
-      handle: parsed.data.handle,
-      status: "published",
-      publishedVersionId: versionId,
-      ownerUserId: user.userId,
-      updatedAt: new Date(),
-    })
+    .set({ handle: parsed.data.handle, status: "published", ownerUserId: session.userId, draftTokenHash: null, updatedAt: new Date() })
     .where(eq(pages.id, id));
-  const pagesHost = (process.env.PAGES_DOMAIN ?? "localhost:3000").split(":")[0] ?? "localhost";
-  revalidatePath(`/sites/${parsed.data.handle}.${pagesHost}`);
-  return NextResponse.json({ handle: parsed.data.handle, url: `http://${parsed.data.handle}.localhost:3000` });
+  revalidatePath(`/${parsed.data.handle}`);
+  return NextResponse.json({ handle: parsed.data.handle, url: `/${parsed.data.handle}` });
 }

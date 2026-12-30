@@ -1,118 +1,136 @@
-import { Vercel } from "@vercel/sdk";
 import { eq } from "drizzle-orm";
+import { LIMITS } from "@/config/limits";
 import { requireDb } from "../db/holder";
 import { domains, pages } from "../db/schema";
-import { allowLocalServices, appDomain, env, isProduction, pagesDomain } from "../env";
+import { allowLocalServices, appDomain, env, isProduction } from "../env";
 import { newId } from "../ids";
 import { sendEmail } from "./email";
 
 export type DnsRecord = { type: string; name: string; value: string };
 
-function vercelClient() {
-  const token = env().VERCEL_TOKEN;
-  if (!token) return null;
-  return new Vercel({ bearerToken: token });
+export interface DomainProvider {
+  add(domain: string): Promise<DnsRecord[]>;
+  remove(domain: string): Promise<void>;
+  check(domain: string): Promise<"pending" | "verifying" | "live">;
+}
+
+const lock = globalThis as unknown as { dxicaDomainLock?: Promise<void> };
+
+async function withLock<T>(fn: () => Promise<T>): Promise<T> {
+  const previous = lock.dxicaDomainLock ?? Promise.resolve();
+  let release: () => void = () => undefined;
+  lock.dxicaDomainLock = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await previous;
+  try {
+    return await fn();
+  } finally {
+    release();
+  }
+}
+
+function netlifyReady() {
+  return Boolean(env().NETLIFY_AUTH_TOKEN && (env().NETLIFY_SITE_ID || env().SITE_ID));
+}
+
+function siteId() {
+  return env().NETLIFY_SITE_ID ?? env().SITE_ID ?? "";
+}
+
+async function netlify(path: string, init?: RequestInit) {
+  const response = await fetch(`https://api.netlify.com/api/v1${path}`, {
+    ...init,
+    headers: { Authorization: `Bearer ${env().NETLIFY_AUTH_TOKEN}`, "Content-Type": "application/json", ...(init?.headers ?? {}) },
+  });
+  if (!response.ok) throw new Error(`Netlify API failed (${response.status}).`);
+  return response.json() as Promise<Record<string, unknown>>;
+}
+
+export function netlifyRecords(domain: string): DnsRecord[] {
+  const site = env().NETLIFY_SITE_NAME ?? "YOUR-SITE.netlify.app";
+  if (domain.split(".").length === 2) {
+    return [
+      { type: "ALIAS", name: "@", value: "apex-loadbalancer.netlify.com" },
+      { type: "A", name: "@", value: "75.2.60.5" },
+      { type: "CNAME", name: "www", value: site.endsWith(".netlify.app") ? site : `${site}.netlify.app` },
+    ];
+  }
+  return [{ type: "CNAME", name: domain.split(".")[0] ?? domain, value: site.endsWith(".netlify.app") ? site : `${site}.netlify.app` }];
+}
+
+const netlifyProvider: DomainProvider = {
+  async add(domain) {
+    return withLock(async () => {
+      const site = await netlify(`/sites/${siteId()}`);
+      const aliases = Array.isArray(site.domain_aliases) ? (site.domain_aliases as string[]) : [];
+      if (aliases.length >= LIMITS.domainAliasLimit && !aliases.includes(domain)) {
+        const admin = env().ADMIN_EMAIL;
+        if (admin) await sendEmail(admin, "DXICA domain alias limit", `This site already has ${aliases.length} aliases. Netlify advises at most 50.`);
+        throw new Error("This site cannot take another custom domain right now.");
+      }
+      const next = aliases.includes(domain) ? aliases : [...aliases, domain];
+      await netlify(`/sites/${siteId()}`, { method: "PATCH", body: JSON.stringify({ domain_aliases: next }) });
+      return netlifyRecords(domain);
+    });
+  },
+  async remove(domain) {
+    await withLock(async () => {
+      const site = await netlify(`/sites/${siteId()}`);
+      const aliases = Array.isArray(site.domain_aliases) ? (site.domain_aliases as string[]) : [];
+      await netlify(`/sites/${siteId()}`, { method: "PATCH", body: JSON.stringify({ domain_aliases: aliases.filter((item) => item !== domain) }) });
+    });
+  },
+  async check(domain) {
+    const { lookup } = await import("node:dns/promises");
+    try {
+      const cname = await lookup(domain, { all: false }).catch(() => null);
+      if (!cname) return "pending";
+      return "live";
+    } catch {
+      return "verifying";
+    }
+  },
+};
+
+const localProvider: DomainProvider = {
+  async add(domain) {
+    if (isProduction() || !allowLocalServices()) throw new Error("Custom domains are not configured.");
+    return netlifyRecords(domain).map((record) => ({ ...record, value: record.value.replace("YOUR-SITE.netlify.app", "local-simulated.netlify.app") }));
+  },
+  async remove() {
+    if (isProduction() || !allowLocalServices()) throw new Error("Custom domains are not configured.");
+  },
+  async check() {
+    if (isProduction() || !allowLocalServices()) throw new Error("Custom domains are not configured.");
+    return "live";
+  },
+};
+
+function provider(): DomainProvider {
+  return netlifyReady() ? netlifyProvider : localProvider;
 }
 
 export function normalizeDomain(input: string): string {
   return input.trim().toLowerCase().replace(/^https?:\/\//, "").replace(/\/.*$/, "");
 }
 
-export function isApex(domain: string): boolean {
-  return domain.split(".").length === 2;
-}
-
-export async function addDomain(pageId: string, raw: string): Promise<{ domain: string; records: DnsRecord[]; status: string }> {
+export async function addDomain(pageId: string, raw: string) {
   const domain = normalizeDomain(raw);
-  if (!/^[a-z0-9.-]+\.[a-z]{2,}$/.test(domain)) {
-    throw new Error("Enter a domain like example.com.");
-  }
-  const ours = [appDomain().split(":")[0], pagesDomain().split(":")[0], "localhost"];
-  if (ours.some((host) => domain === host || domain.endsWith(`.${host}`))) {
-    throw new Error("That domain belongs to DXICA. Choose your own domain.");
-  }
+  if (!/^[a-z0-9.-]+\.[a-z]{2,}$/.test(domain)) throw new Error("Enter a domain like example.com.");
+  const ours = [appDomain().split(":")[0], "localhost"];
+  if (ours.some((host) => domain === host || domain.endsWith(`.${host}`))) throw new Error("That domain belongs to DXICA. Choose your own domain.");
   const db = requireDb();
   const [taken] = await db.select().from(domains).where(eq(domains.domain, domain));
   if (taken && taken.pageId !== pageId) throw new Error("That domain is already in use.");
-
-  let records: DnsRecord[] = [];
-  if (vercelClient()) {
-    records = await addVercelDomain(domain);
-  } else {
-    if (isProduction() || !allowLocalServices()) throw new Error("Custom domains are not configured.");
-    records = localRecords(domain);
-  }
-
+  const records = await provider().add(domain);
   const now = new Date();
   if (taken) {
     await db.update(domains).set({ status: "pending", dnsRecords: records, lastCheckedAt: now }).where(eq(domains.id, taken.id));
   } else {
-    await db.insert(domains).values({
-      id: newId("dom"),
-      pageId,
-      domain,
-      status: "pending",
-      dnsRecords: records,
-      checkCount: 0,
-      createdAt: now,
-    });
+    await db.insert(domains).values({ id: newId("dom"), pageId, domain, status: "pending", dnsRecords: records, checkCount: 0, createdAt: now });
   }
   return { domain, records, status: "pending" };
-}
-
-function localRecords(domain: string): DnsRecord[] {
-  if (isApex(domain)) {
-    return [
-      { type: "A", name: "@", value: "local-simulated" },
-      { type: "CNAME", name: "www", value: "local-simulated" },
-    ];
-  }
-  return [{ type: "CNAME", name: domain.split(".")[0] ?? domain, value: "local-simulated" }];
-}
-
-async function addVercelDomain(domain: string): Promise<DnsRecord[]> {
-  const vercel = vercelClient()!;
-  const project = env().VERCEL_PROJECT_ID!;
-  const teamId = env().VERCEL_TEAM_ID;
-  const added = await vercel.projects.addProjectDomain({
-    idOrName: project,
-    teamId,
-    requestBody: { name: domain },
-  });
-  if (isApex(domain)) {
-    await vercel.projects.addProjectDomain({
-      idOrName: project,
-      teamId,
-      requestBody: { name: `www.${domain}`, redirect: domain, redirectStatusCode: 307 },
-    });
-  }
-  return readDns(domain, added.verified === false ? added.verification : undefined);
-}
-
-async function readDns(
-  domain: string,
-  verification?: { type: string; domain: string; value: string }[] | null,
-): Promise<DnsRecord[]> {
-  const vercel = vercelClient()!;
-  const config = await vercel.domains.getDomainConfig({
-    domain,
-    teamId: env().VERCEL_TEAM_ID,
-    projectIdOrName: env().VERCEL_PROJECT_ID,
-  });
-  const records: DnsRecord[] = [];
-  if (isApex(domain)) {
-    const ipv4 = config.recommendedIPv4.find((entry) => entry.rank === 1);
-    for (const value of ipv4?.value ?? []) {
-      records.push({ type: "A", name: "@", value });
-    }
-  } else {
-    const cname = config.recommendedCNAME.find((entry) => entry.rank === 1);
-    if (cname) records.push({ type: "CNAME", name: domain.split(".")[0] ?? domain, value: cname.value });
-  }
-  for (const challenge of verification ?? []) {
-    records.push({ type: challenge.type, name: challenge.domain, value: challenge.value });
-  }
-  return records;
 }
 
 export async function checkDomain(domainId: string): Promise<string> {
@@ -121,26 +139,17 @@ export async function checkDomain(domainId: string): Promise<string> {
   if (!row) throw new Error("Domain not found.");
   const nextCount = row.checkCount + 1;
   let status = row.status;
-  if (vercelClient()) {
-    const config = await vercelClient()!.domains.getDomainConfig({
-      domain: row.domain,
-      teamId: env().VERCEL_TEAM_ID,
-      projectIdOrName: env().VERCEL_PROJECT_ID,
-    });
-    status = config.misconfigured ? (nextCount > 1 ? "verifying" : "pending") : "live";
+  if (netlifyReady()) {
+    const checked = await provider().check(row.domain);
+    status = checked === "live" ? "live" : nextCount > 1 ? "verifying" : "pending";
   } else {
     if (isProduction() || !allowLocalServices()) throw new Error("Custom domains are not configured.");
     status = nextCount === 1 ? "verifying" : "live";
   }
-  await db
-    .update(domains)
-    .set({ status, checkCount: nextCount, lastCheckedAt: new Date() })
-    .where(eq(domains.id, domainId));
+  await db.update(domains).set({ status, checkCount: nextCount, lastCheckedAt: new Date() }).where(eq(domains.id, domainId));
   if (status === "live" && row.status !== "live") {
     const [page] = await db.select().from(pages).where(eq(pages.id, row.pageId));
-    if (page?.ownerUserId) {
-      await sendEmail("owner", `${row.domain} is live`, `${row.domain} now points at your DXICA page.`);
-    }
+    if (page?.ownerUserId) await sendEmail("owner", `${row.domain} is live`, `${row.domain} now points at your DXICA page.`);
   }
   return status;
 }
@@ -149,16 +158,10 @@ export async function removeDomain(pageId: string): Promise<void> {
   const db = requireDb();
   const rows = await db.select().from(domains).where(eq(domains.pageId, pageId));
   for (const row of rows) {
-    if (vercelClient()) {
-      try {
-        await vercelClient()!.projects.removeProjectDomain({
-          idOrName: env().VERCEL_PROJECT_ID!,
-          domain: row.domain,
-          teamId: env().VERCEL_TEAM_ID,
-        });
-      } catch (error) {
-        console.error("DXICA: failed to remove Vercel domain", error);
-      }
+    try {
+      await provider().remove(row.domain);
+    } catch (error) {
+      console.error("DXICA: failed to remove domain", error);
     }
     await db.delete(domains).where(eq(domains.id, row.id));
   }
