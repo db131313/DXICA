@@ -55,7 +55,8 @@ export async function searchWikipediaImages(query: string, signal: AbortSignal):
     const identity = `${page.title ?? ""} ${page.fullurl ?? ""}`.toLowerCase();
     if (words.length && !words.some((word) => identity.includes(word))) continue;
     const extractUrl = `https://en.wikipedia.org/w/api.php?action=query&format=json&prop=extracts&explaintext=1&pageids=${page.pageid}`;
-    const extractData = await getJson<{ query?: { pages?: Record<string, { extract?: string }> } }>(extractUrl, signal).catch(() => ({ query: { pages: {} } }));
+    type WikiExtractResponse = { query?: { pages?: Record<string, { extract?: string }> } };
+    const extractData = await getJson<WikiExtractResponse>(extractUrl, signal).catch((): WikiExtractResponse => ({ query: { pages: {} } }));
     const extract = Object.values(extractData.query?.pages ?? {})[0]?.extract;
     if (extract) extracts.set(page.pageid, extract);
   }
