@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { fetchJson, resolvePublicIp } from "./fetcher";
 import { assertPublicHttpUrl, isBlockedIp } from "./ssrf";
 
 describe("ssrf", () => {
@@ -16,5 +17,13 @@ describe("ssrf", () => {
     expect(() => assertPublicHttpUrl("http://localhost/admin")).toThrow();
     expect(() => assertPublicHttpUrl("http://127.0.0.1/")).toThrow();
     expect(assertPublicHttpUrl("https://example.com/path").hostname).toBe("example.com");
+  });
+
+  it("rejects JSON fetches to local addresses before connecting", async () => {
+    await expect(fetchJson("http://127.0.0.1/api", AbortSignal.timeout(1000))).rejects.toThrow(/not allowed/);
+  });
+
+  it("rejects a hostname that resolves to a private address", async () => {
+    await expect(resolvePublicIp("localhost")).rejects.toThrow(/not allowed/);
   });
 });

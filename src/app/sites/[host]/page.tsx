@@ -7,6 +7,7 @@ import { redirect } from "next/navigation";
 import { appUrl, pagesDomain } from "@/server/env";
 import { designOf, visibleItems } from "@/lib/page-view";
 import { sanitizeCustomCss } from "@/styles/sanitize";
+import { jsonForScript } from "@/lib/json-ld";
 
 export const revalidate = 3600;
 
@@ -71,7 +72,7 @@ export default async function SitePage({ params }: { params: Promise<{ host: str
 
   return (
     <>
-      {jsonLd ? <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }} /> : null}
+      {jsonLd ? <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: jsonForScript(jsonLd) }} /> : null}
       <PageRenderer
         design={design}
         profile={profile}

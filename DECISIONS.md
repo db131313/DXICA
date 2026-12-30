@@ -9,8 +9,8 @@
 - Local billing switches the plan immediately. Local domains use simulated DNS records and move from Waiting for DNS to Verifying to Live when checked.
 - Custom CSS is Pro. Locally, Upgrade is offered when that control is used.
 - Published pages render with the same React components as the editor. The renderer is a client component so selection works in the editor.
-- Demo account: `demo@dxica.local` / `demo-dxica`, page at `demo.localhost:3000`.
-- Admin reports default to `ADMIN_EMAIL=admin@localhost` when unset in development. In development the admin page still requires a matching signed-in email.
+- Local development seeds `demo@dxica.local` / `demo-dxica` and the page at `demo.localhost:3000`. Production does not create that login. If the account is already in a production database, its password is replaced with a random value that is not in the repo.
+- Admin reports default to `ADMIN_EMAIL=admin@localhost` only outside production. In production the inbox stays hidden when `ADMIN_EMAIL` is unset.
 - `PAGES_DOMAIN` locally is `localhost:3000`, so pages are `handle.localhost:3000`.
 - Platform shortcut chips prefill the handle field. They are not a separate required step.
 - Match my photo locally applies a paper palette when color extraction is unavailable.
@@ -19,5 +19,7 @@
 - Identity overlap uses “What do you do?” only. The person’s name is not counted again as keyword overlap, so a same-name mention cannot reach a personal page on the name alone.
 - Local downgrade starts the same 7-day grace as Stripe. Pro and the custom domain stay until the grace ends, then the page returns to its free address.
 - The app is served on whatever host `APP_DOMAIN` is set to, including a public hostname with no port. `localhost` still serves the app for local runs. When `APP_DOMAIN` is unset or still `localhost:3000`, any request host that is not localhost, not a `*.localhost` page host, and not a `PAGES_DOMAIN` host also serves the app, because a preview hostname is not known ahead of time. Published handle hosts still render pages. A host with no page returns 404 only when it is a page host. `/sites/*` on an app host returns 404. “Made with DXICA” links to `APP_URL`, or to the origin built from `APP_DOMAIN`.
-- A production process with no `DATABASE_URL` and no `BETTER_AUTH_SECRET` is a no-key preview. It uses the local signing secret, shows the start page, and returns keyword results labelled “Sample data”. A production process that has a database URL still requires `BETTER_AUTH_SECRET`.
+- A production process with no `DATABASE_URL` and no `BETTER_AUTH_SECRET` is a no-key preview. It creates a signing secret under the data directory, shows the start page, and returns keyword results labelled “Sample data”. The secret is not written in the source. A production process that has a database URL still requires `BETTER_AUTH_SECRET`.
+- Published profile JSON-LD escapes `<`, `>`, and `&` so a name or bio cannot close the script tag.
+- Mastodon and other JSON fetches resolve DNS, reject private addresses, and connect only to the checked public IP.
 - Sample images are generated drawings, not photographs, so the app can run with no image API.

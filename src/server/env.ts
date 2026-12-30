@@ -1,3 +1,6 @@
+import { randomBytes } from "node:crypto";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import path from "node:path";
 import { z } from "zod";
 import { originForDomain } from "./hosts";
 
@@ -83,13 +86,28 @@ export function dataDir(): string {
   return env().DXICA_DATA_DIR ?? ".data";
 }
 
+function generatedSigningSecret(): string {
+  const dir = path.resolve(process.cwd(), dataDir());
+  mkdirSync(dir, { recursive: true });
+  const file = path.join(dir, "signing-secret");
+  try {
+    const existing = readFileSync(file, "utf8").trim();
+    if (existing.length >= 32) return existing;
+  } catch {
+    // The first local or preview start creates the file.
+  }
+  const created = randomBytes(32).toString("hex");
+  writeFileSync(file, created, { mode: 0o600 });
+  return created;
+}
+
 export function authSecret(): string {
   const secret = env().BETTER_AUTH_SECRET ?? env().DRAFT_COOKIE_SECRET;
   if (secret) return secret;
   if (isProduction() && !isKeylessPreview()) {
     throw new Error("BETTER_AUTH_SECRET is required in production.");
   }
-  return "dxica-local-development-secret-key-32b";
+  return generatedSigningSecret();
 }
 
 export function draftSecret(): string {

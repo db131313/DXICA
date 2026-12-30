@@ -1,7 +1,9 @@
+import { randomBytes } from "node:crypto";
 import { hashPassword } from "better-auth/crypto";
 import { eq } from "drizzle-orm";
 import { requireDb } from "./holder";
-import { account, blocks, items, pages, pageVersions, sources, user } from "./schema";
+import { account, blocks, items, pages, pageVersions, session, sources, user } from "./schema";
+import { isProduction } from "../env";
 import { newId } from "../ids";
 
 export const DEMO_EMAIL = "demo@dxica.local";
@@ -11,28 +13,42 @@ export const DEMO_HANDLE = "demo";
 export async function seedDemo() {
   const db = requireDb();
   const [existing] = await db.select().from(user).where(eq(user.email, DEMO_EMAIL));
-  if (existing) return;
+  if (isProduction()) {
+    if (existing) {
+      await db
+        .update(account)
+        .set({ password: await hashPassword(randomBytes(24).toString("hex")), updatedAt: new Date() })
+        .where(eq(account.userId, existing.id));
+      await db.delete(session).where(eq(session.userId, existing.id));
+    }
+    const [published] = await db.select().from(pages).where(eq(pages.handle, DEMO_HANDLE));
+    if (published) return;
+  } else if (existing) {
+    return;
+  }
 
   const now = new Date();
-  const userId = newId("user");
-  await db.insert(user).values({
-    id: userId,
-    name: "Demo",
-    email: DEMO_EMAIL,
-    emailVerified: true,
-    createdAt: now,
-    updatedAt: now,
-    lastSignInAt: now,
-  });
-  await db.insert(account).values({
-    id: newId("acct"),
-    accountId: userId,
-    providerId: "credential",
-    userId,
-    password: await hashPassword(DEMO_PASSWORD),
-    createdAt: now,
-    updatedAt: now,
-  });
+  const userId = isProduction() ? null : newId("user");
+  if (userId) {
+    await db.insert(user).values({
+      id: userId,
+      name: "Demo",
+      email: DEMO_EMAIL,
+      emailVerified: true,
+      createdAt: now,
+      updatedAt: now,
+      lastSignInAt: now,
+    });
+    await db.insert(account).values({
+      id: newId("acct"),
+      accountId: userId,
+      providerId: "credential",
+      userId,
+      password: await hashPassword(DEMO_PASSWORD),
+      createdAt: now,
+      updatedAt: now,
+    });
+  }
 
   const pageId = newId("page");
   const design = {
