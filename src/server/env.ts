@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { publicAppOrigin } from "./hosts";
+import { originForDomain } from "./hosts";
 
 const optional = z.string().optional().transform((value) => {
   const trimmed = value?.trim();
@@ -68,7 +68,7 @@ export function pagesDomain(): string {
 }
 
 export function appUrl(): string {
-  return env().APP_URL ?? env().BETTER_AUTH_URL ?? publicAppOrigin();
+  return env().APP_URL ?? env().BETTER_AUTH_URL ?? originForDomain(appDomain());
 }
 
 export function dataDir(): string {

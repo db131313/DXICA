@@ -21,7 +21,7 @@ export function PageRenderer({
   onSelect,
   onEditItem,
   onReorder,
-  appHref = "http://dxica.example.com:3000",
+  appHref = "/",
 }: {
   design: DesignDoc;
   profile: { name?: string; bio?: string; avatarUrl?: string };
@@ -88,15 +88,13 @@ export function PageRenderer({
               <ExtraBlock key={block.id} block={block} mode={mode} onSelect={onSelect} />
             ))}
 
-          <div data-block-id={feed.id} data-block-type="feed" data-slot="frame" className="dxica-feed-slots">
-            <p data-slot="title">Latest</p>
-            <p data-slot="text">Automatic</p>
-            <div data-slot="media" />
-            <div data-slot="meta">Live</div>
-            <span data-slot="sourceIcon" aria-hidden="true" />
-            <span data-slot="button">Open</span>
-          </div>
-          <div data-layout-feed>
+          <div
+            data-layout-feed
+            data-block-id={feed.id}
+            data-block-type="feed"
+            data-slot="frame"
+            onClick={mode === "editor" ? () => onSelect?.({ owner: "feed", slot: "frame", blockId: feed.id }) : undefined}
+          >
             {items.map((item) => (
               <article
                 key={item.id}
@@ -114,7 +112,14 @@ export function PageRenderer({
                   const from = event.dataTransfer.getData("text/plain");
                   if (from && from !== item.id) onReorder?.(from, item.id);
                 }}
-                onClick={mode === "editor" ? () => onSelect?.({ owner: "item", slot: "frame", blockId: item.id }) : undefined}
+                onClick={
+                  mode === "editor"
+                    ? (event) => {
+                        event.stopPropagation();
+                        onSelect?.({ owner: "item", slot: "frame", blockId: item.id });
+                      }
+                    : undefined
+                }
               >
                 {item.image ? (
                   // eslint-disable-next-line @next/next/no-img-element

@@ -2,7 +2,7 @@ import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
   devIndicators: false,
-  allowedDevOrigins: ["dxica.example.com"],
+  allowedDevOrigins: process.env.APP_DOMAIN ? [process.env.APP_DOMAIN.split(":")[0] ?? ""] : [],
   serverExternalPackages: ["@electric-sql/pglite"],
   turbopack: {
     rules: {

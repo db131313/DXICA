@@ -46,7 +46,6 @@ export function EditorApp({ pageId }: { pageId: string }) {
   const [more, setMore] = useState(false);
   const [publishOpen, setPublishOpen] = useState(false);
   const [proOpen, setProOpen] = useState(false);
-  const [hint, setHint] = useState(true);
   const [copied, setCopied] = useState<SlotStyles | null>(null);
 
   const load = useCallback(async () => {
@@ -174,20 +173,10 @@ export function EditorApp({ pageId }: { pageId: string }) {
         />
       </div>
 
-      <div className="pointer-events-none absolute left-4 top-3 max-w-[46vw] text-sm text-[var(--muted)]">
-        <p>{bundle.page.searchMessage}</p>
-      </div>
-
-      {hint && bundle.page.searchStatus === "done" && bundle.page.kind === "keyword" ? (
-        <button
-          className="absolute right-4 top-3 z-10 max-w-[46vw] rounded-[var(--radius)] border border-[var(--line)] bg-[var(--panel)] px-3 py-2 text-left text-sm"
-          onClick={() => {
-            setHint(false);
-            setPanel("sources");
-          }}
-        >
-          Add your socials to bring in your own posts.
-        </button>
+      {bundle.page.searchStatus !== "done" ? (
+        <div className="pointer-events-none absolute left-4 top-3 max-w-[46vw] text-sm text-[var(--muted)]">
+          <p>{bundle.page.searchMessage || "Searching"}</p>
+        </div>
       ) : null}
 
       {review.length ? (
