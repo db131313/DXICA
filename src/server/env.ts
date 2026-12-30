@@ -59,6 +59,14 @@ export function allowLocalServices(): boolean {
   return !isProduction();
 }
 
+/**
+ * A production process with no database URL and no auth secret is a no-key preview.
+ * It can show the start page and labelled sample results.
+ */
+export function isKeylessPreview(): boolean {
+  return isProduction() && !env().DATABASE_URL && !env().BETTER_AUTH_SECRET;
+}
+
 export function appDomain(): string {
   return env().APP_DOMAIN ?? "localhost:3000";
 }
@@ -78,7 +86,7 @@ export function dataDir(): string {
 export function authSecret(): string {
   const secret = env().BETTER_AUTH_SECRET ?? env().DRAFT_COOKIE_SECRET;
   if (secret) return secret;
-  if (isProduction()) {
+  if (isProduction() && !isKeylessPreview()) {
     throw new Error("BETTER_AUTH_SECRET is required in production.");
   }
   return "dxica-local-development-secret-key-32b";
@@ -130,7 +138,7 @@ export function featureFlags() {
     youtube,
     apify,
     x,
-    sampleData: !firecrawl && allowLocalServices(),
+    sampleData: !firecrawl && (allowLocalServices() || isKeylessPreview()),
     localBilling: !stripe && allowLocalServices(),
     localDomains: !domains && allowLocalServices(),
   };
