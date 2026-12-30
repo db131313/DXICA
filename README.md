@@ -9,7 +9,7 @@ npm install
 npm run dev
 ```
 
-Open `http://dxica.example.com:3000`. That host serves the start page, editor, sign-in, and API. The demo page is `http://demo.localhost:3000`. Demo sign-in: `demo@dxica.local` / `demo-dxica`.
+The app is served on the host in `APP_DOMAIN`, including a public hostname with no custom port. Locally that defaults to `localhost:3000`. Pages are `handle.localhost:3000`. Demo sign-in: `demo@dxica.local` / `demo-dxica`.
 
 With no API keys, `npm run dev` starts Next.js and the Inngest dev server, stores data in `./.data/pg`, and uses local stand-ins:
 
