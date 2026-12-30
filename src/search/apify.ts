@@ -1,6 +1,17 @@
 import { postJson } from "./http";
 import type { FoundCard } from "./types";
 
+function largestTweetImage(url: string): string {
+  if (!url) return "";
+  try {
+    const parsed = new URL(url);
+    parsed.searchParams.set("name", "orig");
+    return parsed.toString();
+  } catch {
+    return url;
+  }
+}
+
 async function runActor<T>(actor: string, input: unknown, token: string, signal: AbortSignal): Promise<T[]> {
   const url = `https://api.apify.com/v2/acts/${encodeURIComponent(actor)}/run-sync-get-dataset-items?token=${encodeURIComponent(token)}`;
   const data = await postJson<T[] | { error?: { message?: string } }>(url, input, signal, {});
@@ -64,7 +75,7 @@ export async function apifyX(handle: string, token: string, signal: AbortSignal)
     url: row.url ?? row.twitterUrl ?? "",
     title: row.text || "Post",
     by: `@${row.author?.userName ?? handle}`,
-    img: row.media?.[0]?.media_url_https ?? "",
+    img: largestTweetImage(row.media?.[0]?.media_url_https ?? ""),
     thumb: row.media?.[0]?.media_url_https ?? "",
     ar: 1.4,
   })).filter((card) => card.url);

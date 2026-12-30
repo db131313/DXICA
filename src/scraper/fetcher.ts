@@ -155,17 +155,17 @@ export async function safeFetch(raw: string, signal: AbortSignal, redirects = 0)
   };
 }
 
-export async function fetchPublic(raw: string, signal: AbortSignal, redirects = 0): Promise<Fetched> {
+export async function fetchPublic(raw: string, signal: AbortSignal, redirects = 0, headers?: Record<string, string>): Promise<Fetched> {
   if (redirects > LIMITS.maxRedirects) throw new Error("Too many redirects.");
   const url = assertPublicHttpUrl(raw);
   const ip = await resolvePublicIp(url.hostname);
   await waitForHost(url.hostname);
-  const result = await requestOnce(url, ip, signal);
+  const result = await requestOnce(url, ip, signal, headers);
   if (result.status >= 300 && result.status < 400) {
     const location = result.headers.location;
     const next = Array.isArray(location) ? location[0] : location;
     if (!next) throw new Error("Redirect is missing a location.");
-    return fetchPublic(new URL(next, url).toString(), signal, redirects + 1);
+    return fetchPublic(new URL(next, url).toString(), signal, redirects + 1, headers);
   }
   const contentType = String(result.headers["content-type"] ?? "");
   return {

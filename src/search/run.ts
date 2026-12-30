@@ -4,12 +4,8 @@ import { monthlyBudgetUsd } from "@/server/env";
 import { requireDb } from "@/server/db/holder";
 import { scrapeRuns, searchCache } from "@/server/db/schema";
 import { newId, sha256 } from "@/server/ids";
-import { storeBytes } from "@/server/services/storage";
 import { eq } from "drizzle-orm";
-import sharp from "sharp";
-import { fetchPublic } from "@/scraper/fetcher";
 import {
-  fetchOgImage,
   searchBluesky,
   searchFeed,
   searchGdelt,
@@ -24,6 +20,9 @@ import {
 } from "./keyless";
 import { apifyInstagram, apifyTiktok, apifyX } from "./apify";
 import { mixCards, rankGoogleCards } from "./dedupe";
+import { enrichCardImage, prepareCardImage } from "./images";
+import { GOOD_IMAGE_TARGET, largeFilterLooksReal, rankImageCards, splitSoftPreviews } from "./image-rank";
+import { mapPool } from "./pool";
 import { parseQuery, type ParsedPart } from "./query";
 import { keepRelevantCards } from "./relevance";
 import { SEARCH_LIMIT_MESSAGES } from "@/server/search-limit";
@@ -35,7 +34,7 @@ export type SearchEvent =
   | { type: "cards"; cards: FoundCard[]; source: string }
   | { type: "done"; reports: SourceReport[]; note?: string };
 
-export const SEARCH_CACHE_VERSION = "google-rank-v2";
+export const SEARCH_CACHE_VERSION = "hires-webp-v6";
 
 export const GOOGLE_OFF = {
   missing: "Google search is off: Serper key missing",
@@ -80,26 +79,50 @@ async function writeCache(query: string, cards: FoundCard[], platform?: string) 
     .onConflictDoUpdate({ target: searchCache.queryHash, set: { results: cards, createdAt: new Date() } });
 }
 
-async function copySocial(card: FoundCard, signal: AbortSignal): Promise<FoundCard> {
-  const social = /instagram|tiktok|x|serper|bluesky|mastodon/.test(card.sourceType);
-  if (!social || !card.img) return card;
-  try {
-    const fetched = await fetchPublic(card.img, signal);
-    if (!fetched.contentType.startsWith("image/") || fetched.contentType.includes("svg")) return card;
-    const webp = await sharp(fetched.body).rotate().webp({ quality: 78 }).toBuffer();
-    const url = await storeBytes(webp, "image/webp", "webp");
-    return { ...card, img: url, thumb: url };
-  } catch (error) {
-    console.error("DXICA: could not copy thumbnail", card.sourceType, error);
-    return card;
+async function prepareCards(cards: FoundCard[], signal: AbortSignal): Promise<FoundCard[]> {
+  const images = cards.filter((card) => card.kind === "image" || card.sourceType === "serper-images" || card.sourceType === "wikimedia" || card.sourceType === "openverse");
+  const rest = cards.filter((card) => !images.includes(card));
+  const reserve = rankImageCards(images);
+  const chosen = reserve.slice(0, Math.max(LIMITS.keywordImageLimit, GOOD_IMAGE_TARGET));
+  const spare = reserve.slice(chosen.length);
+  const prepared = await mapPool(chosen, LIMITS.imageFetchConcurrency, (card) => prepareCardImage(card, signal).catch(() => ({ card, replace: false })));
+  const kept: FoundCard[] = [];
+  for (const row of prepared) {
+    if (!row.replace) {
+      kept.push(row.card);
+      continue;
+    }
+    const next = spare.shift();
+    if (!next) continue;
+    const filled = await prepareCardImage(next, signal).catch(() => ({ card: next, replace: false }));
+    if (!filled.replace) kept.push(filled.card);
   }
+  const others = await mapPool(rest, LIMITS.imageFetchConcurrency, (card) => enrichCardImage(card, signal).catch(() => card));
+  return splitSoftPreviews(dropMeasuredSmall([...kept, ...others]));
 }
 
-async function withImage(card: FoundCard, signal: AbortSignal): Promise<FoundCard> {
-  if (card.img) return card;
-  if (!/^https?:/.test(card.url)) return card;
-  const img = await fetchOgImage(card.url, signal);
-  return img ? { ...card, img, thumb: img } : card;
+/** Trust measured pixels. Drop images under 800px when 20 sharper cards remain. */
+function dropMeasuredSmall(cards: FoundCard[]): FoundCard[] {
+  const kept = cards.filter((card) => {
+    if (card.kind !== "image" && card.sourceType !== "serper-images" && card.sourceType !== "wikimedia" && card.sourceType !== "openverse") return true;
+    const long = card.width && card.height ? Math.max(card.width, card.height) : 0;
+    return !long || long >= 800;
+  });
+  return kept.length >= 20 ? kept : cards;
+}
+
+async function keywordImages(query: string, key: string, signal: AbortSignal): Promise<FoundCard[]> {
+  const large = await serperImages(query, key, signal, true);
+  let pool = large;
+  if (!largeFilterLooksReal(large)) {
+    pool = await serperImages(query, key, signal, false);
+  }
+  let ranked = rankImageCards(pool);
+  if (ranked.length < GOOD_IMAGE_TARGET) {
+    const extra = largeFilterLooksReal(large) ? await serperImages(query, key, signal, false) : [];
+    ranked = rankImageCards([...ranked, ...extra]);
+  }
+  return ranked;
 }
 
 type SourceJob = { name: string; run: () => Promise<FoundCard[]> };
@@ -108,7 +131,7 @@ const SERPER_JOBS = new Set(["Serper images", "Serper news", "Serper videos", "S
 
 function serperKeywordJobs(query: string, signal: AbortSignal, key: string): SourceJob[] {
   return [
-    { name: "Serper images", run: () => serperImages(query, key, signal) },
+    { name: "Serper images", run: () => keywordImages(query, key, signal) },
     { name: "Serper news", run: () => serperNews(query, key, signal) },
     { name: "Serper videos", run: () => serperVideos(query, key, signal) },
     { name: "Serper web", run: () => serperWeb(query, key, signal) },
@@ -161,7 +184,7 @@ async function jobsForPart(part: ParsedPart, platform: string | undefined, signa
 }
 
 function combineSignal(signal?: AbortSignal): AbortSignal {
-  const timeout = AbortSignal.timeout(45_000);
+  const timeout = AbortSignal.timeout(LIMITS.searchTimeoutMs);
   if (!signal) return timeout;
   return AbortSignal.any([timeout, signal]);
 }
@@ -184,19 +207,12 @@ async function runJobs(
 ): Promise<AsyncGenerator<SearchEvent>> {
   async function* generate() {
     type Settled = { name: string; cards: FoundCard[]; error: string };
-    const remaining = new Map(
+    const fetching = new Map(
       planned.map((job, index) => [
         index,
         job
           .run()
-          .then(async (cards) => {
-            const ready: FoundCard[] = [];
-            for (const card of cards) {
-              const filled = card.img ? card : await withImage(card, AbortSignal.timeout(4000)).catch(() => card);
-              ready.push(await copySocial(filled, AbortSignal.timeout(4000)).catch(() => filled));
-            }
-            return { name: job.name, cards: filter ? filter(ready) : ready, error: "" } satisfies Settled;
-          })
+          .then((cards) => ({ name: job.name, cards: filter ? filter(cards) : cards, error: "" }) satisfies Settled)
           .catch((error: unknown) => ({
             name: job.name,
             cards: [] as FoundCard[],
@@ -204,22 +220,42 @@ async function runJobs(
           })),
       ]),
     );
-    while (remaining.size) {
+    const preparing = new Map<number, Promise<Settled>>();
+    const batchAt = new Map<number, number>();
+    while (fetching.size || preparing.size) {
       if (signal.aborted) return;
-      const finished = await Promise.race([...remaining.entries()].map(async ([index, pending]) => ({ index, result: await pending })));
-      remaining.delete(finished.index);
-      if (finished.result.error) {
-        console.error(`DXICA: ${finished.result.name} skipped: ${finished.result.error}`);
-        reports.push({ name: finished.result.name, ok: false, count: 0, error: finished.result.error });
-        if (finished.result.error === SERPER_CREDITS_ERROR && !notes.includes(GOOGLE_OFF.credits)) {
-          notes.push(GOOGLE_OFF.credits);
+      const finished = await Promise.race([
+        ...[...fetching.entries()].map(async ([index, pending]) => ({ kind: "fetch" as const, index, result: await pending })),
+        ...[...preparing.entries()].map(async ([index, pending]) => ({ kind: "prepare" as const, index, result: await pending })),
+      ]);
+      if (finished.kind === "fetch") {
+        fetching.delete(finished.index);
+        if (finished.result.error) {
+          console.error(`DXICA: ${finished.result.name} skipped: ${finished.result.error}`);
+          reports.push({ name: finished.result.name, ok: false, count: 0, error: finished.result.error });
+          if (finished.result.error === SERPER_CREDITS_ERROR && !notes.includes(GOOGLE_OFF.credits)) {
+            notes.push(GOOGLE_OFF.credits);
+          }
+          continue;
         }
-      } else {
+        batchAt.set(finished.index, collected.length);
         collected.push(finished.result.cards);
-        reports.push({ name: finished.result.name, ok: true, count: finished.result.cards.length });
         const mixed = rank();
         if (mixed.length) yield onCards(mixed, finished.result.name);
+        preparing.set(
+          finished.index,
+          prepareCards(finished.result.cards, signal)
+            .then((cards) => ({ name: finished.result.name, cards, error: "" }) satisfies Settled)
+            .catch(() => ({ name: finished.result.name, cards: finished.result.cards, error: "" }) satisfies Settled),
+        );
+        continue;
       }
+      preparing.delete(finished.index);
+      const slot = batchAt.get(finished.index);
+      if (slot !== undefined) collected[slot] = finished.result.cards;
+      reports.push({ name: finished.result.name, ok: true, count: finished.result.cards.length });
+      const mixed = rank();
+      if (mixed.length) yield onCards(mixed, finished.result.name);
     }
   }
   return generate();
@@ -327,8 +363,7 @@ export async function* runSearch(query: string, options: { platform?: string; sk
     for (const job of background) {
       try {
         const cards = await job.run();
-        const ready = [];
-        for (const card of cards) ready.push(await copySocial(card, AbortSignal.timeout(10_000)).catch(() => card));
+        const ready = await prepareCards(cards, signal);
         collected.push(ready);
         reports.push({ name: job.name, ok: true, count: ready.length });
         yield { type: "cards", cards: usedGoogle ? rankGoogleCards(collected.flat()) : mixCards(collected), source: job.name };

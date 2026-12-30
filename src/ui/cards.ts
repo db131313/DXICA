@@ -1,4 +1,5 @@
 import type { PageDesign } from "@/styles/registry";
+import type { ImageVariant } from "@/search/types";
 
 export type EditorCard = {
   id: string;
@@ -7,6 +8,12 @@ export type EditorCard = {
   url: string;
   img: string;
   ar: number;
+  width?: number;
+  height?: number;
+  srcset?: string;
+  placeholder?: string;
+  variants?: ImageVariant[];
+  tiny?: boolean;
   hidden: boolean;
   over: Record<string, unknown>;
   edit: Record<string, unknown>;
@@ -37,26 +44,53 @@ export type Bundle = {
     url: string;
     imageUrl: string;
     thumbUrl: string;
+    imageWidth?: number | null;
+    imageHeight?: number | null;
     aspect: number;
     hidden: boolean;
     sortOrder: number;
     overrides: Record<string, unknown>;
     styleOverrides: Record<string, unknown>;
+    media?: unknown[];
   }[];
 };
 
+type StoredImage = {
+  srcset?: string;
+  placeholder?: string;
+  variants?: ImageVariant[];
+};
+
+function storedImage(media: unknown[] | undefined): StoredImage {
+  const first = media?.[0];
+  if (!first || typeof first !== "object") return {};
+  return first as StoredImage;
+}
+
 export function cardsFromBundle(bundle: Bundle): EditorCard[] {
-  return bundle.items.map((item) => ({
-    id: item.id,
-    title: item.title ?? "",
-    by: item.author ?? "",
-    url: item.url,
-    img: item.imageUrl || item.thumbUrl,
-    ar: item.aspect || 1,
-    hidden: item.hidden,
-    over: item.styleOverrides ?? {},
-    edit: item.overrides ?? {},
-  }));
+  return bundle.items.map((item) => {
+    const stored = storedImage(item.media);
+    const width = item.imageWidth ?? undefined;
+    const height = item.imageHeight ?? undefined;
+    const long = width && height ? Math.max(width, height) : 0;
+    return {
+      id: item.id,
+      title: item.title ?? "",
+      by: item.author ?? "",
+      url: item.url,
+      img: item.imageUrl || item.thumbUrl,
+      ar: item.aspect || 1,
+      width,
+      height,
+      srcset: stored.srcset,
+      placeholder: stored.placeholder,
+      variants: stored.variants,
+      tiny: long > 0 && long < 600,
+      hidden: item.hidden,
+      over: item.styleOverrides ?? {},
+      edit: item.overrides ?? {},
+    };
+  });
 }
 
 export function designFromBundle(bundle: Bundle, fallback: PageDesign): PageDesign {
