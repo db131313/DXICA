@@ -76,9 +76,11 @@ function val(card: EditorCard, key: "title" | "by" | "url" | "img") {
 export function DxicaApp({
   published,
   initial,
+  previewCommit,
 }: {
   published?: Bundle & { appUrl?: string; showBadge?: boolean; report?: boolean };
   initial?: Bundle;
+  previewCommit?: string;
 }) {
   const router = useRouter();
   const saved = published ?? initial;
@@ -654,6 +656,9 @@ export function DxicaApp({
           <h1>Search anything. Make it your page.</h1>
         </header>
       )}
+      {previewCommit && !published && !on ? (
+        <p id="build-id">{previewCommit}</p>
+      ) : null}
       {!published && on && (
         <button id="mark" type="button" aria-label="DXICA home" onClick={() => void goHome()}>
           <Logo />
