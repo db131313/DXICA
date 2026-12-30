@@ -23,5 +23,6 @@
 - Published profile JSON-LD escapes `<`, `>`, and `&` so a name or bio cannot close the script tag.
 - Mastodon and other JSON fetches resolve DNS, reject private addresses, and connect only to the checked public IP. Image copies use the same check, including unspecified and IPv4-mapped IPv6 addresses.
 - Design values are checked before they are written into the page style element. Feed and block links keep only http, https, or same-site paths.
-- Searching again on a draft uses the same hourly search cap as the first search, so a loop of anonymous requests cannot keep spending the search budget.
+- Searching again on a draft uses the same hourly search cap as the first search. Anonymous searches also share a daily cap, so a new draft cookie or a changed forwarded-address header cannot raise the budget.
+- Uploads larger than 5 MB are rejected before they are stored.
 - Sample images are generated drawings, not photographs, so the app can run with no image API.

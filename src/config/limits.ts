@@ -5,6 +5,8 @@ export const LIMITS = {
   searchesPerHourLocal: 60,
   searchCacheHours: 6,
   anonymousDailySearchCap: 40,
+  anonymousDailySearchCapLocal: 400,
+  uploadMaxBytes: 5 * 1024 * 1024,
   unclaimedDraftDays: 7,
   freeIdlePauseDays: 60,
   sourcePauseAfterFailures: 5,

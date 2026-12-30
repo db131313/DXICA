@@ -3,6 +3,7 @@ import { boot } from "@/server/boot";
 import { getOwner } from "@/server/owner";
 import { hitLimit } from "@/server/rate-limit";
 import { storeBytes } from "@/server/services/storage";
+import { uploadBodyExceedsLimit, uploadExceedsLimit } from "@/server/upload-limit";
 
 const ALLOWED = new Map([
   ["image/jpeg", "jpg"],
@@ -31,10 +32,19 @@ export async function POST(request: Request) {
   if (!owner) return NextResponse.json({ error: "No session." }, { status: 401 });
   const limit = await hitLimit(`upload:${owner.kind === "user" ? owner.userId : owner.tokenHash}`, 20, 3600_000);
   if (!limit.ok) return NextResponse.json({ error: "Upload limit reached. Try again later." }, { status: 429 });
+  if (uploadBodyExceedsLimit(request.headers.get("content-length"))) {
+    return NextResponse.json({ error: "That file is too large." }, { status: 413 });
+  }
   const form = await request.formData();
   const file = form.get("file");
   if (!(file instanceof File)) return NextResponse.json({ error: "Choose a file." }, { status: 400 });
+  if (uploadExceedsLimit(file.size)) {
+    return NextResponse.json({ error: "That file is too large." }, { status: 413 });
+  }
   const buf = Buffer.from(await file.arrayBuffer());
+  if (uploadExceedsLimit(buf.length)) {
+    return NextResponse.json({ error: "That file is too large." }, { status: 413 });
+  }
   if (buf.toString("utf8", 0, 100).includes("<svg")) {
     return NextResponse.json({ error: "SVG uploads are not allowed." }, { status: 400 });
   }
