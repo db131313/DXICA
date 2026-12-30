@@ -50,6 +50,10 @@ export function env(): Env {
   return cached;
 }
 
+export function resetEnvForTests() {
+  cached = null;
+}
+
 export function isProduction(): boolean {
   return env().NODE_ENV === "production";
 }

@@ -49,3 +49,19 @@ export function mixCards(groups: FoundCard[][]): FoundCard[] {
   const rest = groups.map((group) => group.filter((card) => !images.some((imageGroup) => imageGroup.includes(card))));
   return dedupeCards([...interleave(images), ...interleave(rest)]);
 }
+
+const GOOGLE_SOURCES = new Set(["serper-images", "serper-news", "serper-videos", "serper-web"]);
+
+export function isGoogleCard(card: FoundCard): boolean {
+  return GOOGLE_SOURCES.has(card.sourceType);
+}
+
+/** Images stay in Google's order, then news, videos and web are spread between them. */
+export function rankGoogleCards(cards: FoundCard[]): FoundCard[] {
+  const images = cards.filter((card) => card.sourceType === "serper-images");
+  const news = cards.filter((card) => card.sourceType === "serper-news");
+  const videos = cards.filter((card) => card.sourceType === "serper-videos");
+  const web = cards.filter((card) => card.sourceType === "serper-web");
+  const other = cards.filter((card) => !isGoogleCard(card));
+  return dedupeCards([...images, ...interleave([news, videos, web]), ...other]);
+}
