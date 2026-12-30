@@ -57,7 +57,7 @@ export function metaImageUrls(html: string, pageUrl: string): string[] {
   ];
   for (const pattern of patterns) {
     for (const match of html.matchAll(pattern)) {
-      const value = match[1]?.trim();
+      const value = match[1]?.trim().replace(/&amp;/g, "&");
       if (!value) continue;
       try {
         const abs = new URL(value, pageUrl).toString();
@@ -103,7 +103,7 @@ export async function downloadImage(url: string, signal: AbortSignal): Promise<M
   if (!url || url.startsWith("/")) return null;
   try {
     const timeout = AbortSignal.any([signal, AbortSignal.timeout(LIMITS.imageFetchTimeoutMs)]);
-    const fetched = await fetchPublic(url, timeout, 0, { Accept: BROWSER_IMAGE_ACCEPT });
+    const fetched = await fetchPublic(url, timeout, 0, { Accept: BROWSER_IMAGE_ACCEPT }, LIMITS.imageMaxBytes);
     if (fetched.status < 200 || fetched.status >= 300) return null;
     if (!fetched.contentType.startsWith("image/") || fetched.contentType.includes("svg")) return null;
     const meta = await sharp(fetched.body, { animated: true, failOn: "none" }).metadata();
@@ -193,7 +193,7 @@ async function encodeWebp(body: Buffer, long: number, originalLong: number, anim
       withoutEnlargement: true,
     });
   }
-  const bytes = await pipeline.webp({ quality: IMAGE_QUALITY, effort: 4 }).toBuffer();
+  const bytes = await pipeline.webp({ quality: IMAGE_QUALITY, effort: 2 }).toBuffer();
   const meta = await sharp(bytes, { animated, failOn: "none" }).metadata();
   return { bytes, width: meta.width ?? long, height: meta.pageHeight ?? meta.height ?? long };
 }

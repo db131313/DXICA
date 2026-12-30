@@ -3,9 +3,10 @@ import path from "node:path";
 import { getStore } from "@netlify/blobs";
 import { dataDir } from "../env";
 import { newId } from "../ids";
+import { onNetlify } from "../platform";
 
 function blobsReady(): boolean {
-  return Boolean(process.env.NETLIFY_BLOBS_CONTEXT || process.env.NETLIFY === "true");
+  return onNetlify();
 }
 
 function store() {

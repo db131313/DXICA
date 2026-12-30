@@ -15,6 +15,8 @@ export type EditorCard = {
   variants?: ImageVariant[];
   tiny?: boolean;
   hidden: boolean;
+  /** The picture address that would not load. Its card stays away only until a different picture arrives. */
+  failed?: string;
   over: Record<string, unknown>;
   edit: Record<string, unknown>;
 };
@@ -91,6 +93,12 @@ export function cardsFromBundle(bundle: Bundle): EditorCard[] {
       edit: item.overrides ?? {},
     };
   });
+}
+
+/** Merges fresh results into a card without losing edits, or hiding it for a picture that has since been replaced. */
+export function keepLocal(fresh: EditorCard, old: EditorCard): EditorCard {
+  const stillFailed = Boolean(old.failed) && old.failed === fresh.img;
+  return { ...fresh, over: old.over, edit: old.edit, failed: stillFailed ? old.failed : undefined, hidden: fresh.hidden || (old.hidden && (!old.failed || stillFailed)) };
 }
 
 export function designFromBundle(bundle: Bundle, fallback: PageDesign): PageDesign {

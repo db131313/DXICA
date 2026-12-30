@@ -39,6 +39,7 @@ function requestOnce(
   ip: string,
   signal: AbortSignal,
   headers?: Record<string, string>,
+  maxBytes: number = LIMITS.fetchMaxBytes,
 ): Promise<{ status: number; headers: Record<string, string | string[] | undefined>; body: Buffer }> {
   const lib = url.protocol === "https:" ? httpsRequest : httpRequest;
   return new Promise((resolve, reject) => {
@@ -59,12 +60,13 @@ function requestOnce(
       },
       (res) => {
         const chunks: Buffer[] = [];
+        res.on("error", reject); // Stopping halfway raises this on the response. Unhandled, it takes the server down.
         let size = 0;
         res.on("data", (chunk: Buffer) => {
           size += chunk.length;
-          if (size > LIMITS.fetchMaxBytes) {
+          if (size > maxBytes) {
             req.destroy();
-            reject(new Error("Response is larger than 5 MB."));
+            reject(new Error(`Response is larger than ${Math.round(maxBytes / 1048576)} MB.`));
             return;
           }
           chunks.push(chunk);
@@ -155,17 +157,17 @@ export async function safeFetch(raw: string, signal: AbortSignal, redirects = 0)
   };
 }
 
-export async function fetchPublic(raw: string, signal: AbortSignal, redirects = 0, headers?: Record<string, string>): Promise<Fetched> {
+export async function fetchPublic(raw: string, signal: AbortSignal, redirects = 0, headers?: Record<string, string>, maxBytes?: number): Promise<Fetched> {
   if (redirects > LIMITS.maxRedirects) throw new Error("Too many redirects.");
   const url = assertPublicHttpUrl(raw);
   const ip = await resolvePublicIp(url.hostname);
   await waitForHost(url.hostname);
-  const result = await requestOnce(url, ip, signal, headers);
+  const result = await requestOnce(url, ip, signal, headers, maxBytes);
   if (result.status >= 300 && result.status < 400) {
     const location = result.headers.location;
     const next = Array.isArray(location) ? location[0] : location;
     if (!next) throw new Error("Redirect is missing a location.");
-    return fetchPublic(new URL(next, url).toString(), signal, redirects + 1, headers);
+    return fetchPublic(new URL(next, url).toString(), signal, redirects + 1, headers, maxBytes);
   }
   const contentType = String(result.headers["content-type"] ?? "");
   return {

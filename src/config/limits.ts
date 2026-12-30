@@ -17,10 +17,13 @@ export const LIMITS = {
   fetchTimeoutMs: 12_000,
   imageFetchTimeoutMs: 10_000,
   fetchMaxBytes: 5 * 1024 * 1024,
+  imageMaxBytes: 25 * 1024 * 1024,
   maxRedirects: 5,
   perHostIntervalMs: 250,
   imageFetchConcurrency: 6,
   searchTimeoutMs: 90_000,
+  /** Netlify ends a request at 60 seconds. Stop first, so results found so far are kept. */
+  searchTimeoutNetlifyMs: 45_000,
   keywordImageLimit: 40,
   keywordImageFetch: 100,
   mixedFirstScreen: 18,

@@ -25,14 +25,19 @@ function pickVariant(variants: ImageVariant[], needed: number, loadedLong: numbe
   return variants.find((item) => (longSide(item) || Number.POSITIVE_INFINITY) >= wanted) ?? variants[variants.length - 1] ?? { url: "", width: 0, height: 0 };
 }
 
-function neededPixels(node: HTMLElement): { css: number; device: number } {
+/** Long side the file must have to fill the card without being enlarged. A card crops its picture, so the shape counts. */
+export function neededLong(boxW: number, boxH: number, ar: number): number {
+  const width = Math.max(boxW, boxH * ar);
+  return Math.ceil(Math.max(width, width / ar));
+}
+
+function neededPixels(node: HTMLElement, largest: ImageVariant | undefined): { css: number; device: number } {
   const tile = (node.closest(".tile") as HTMLElement | null) ?? node;
-  const rect = tile.getBoundingClientRect();
-  const dpr = window.devicePixelRatio || 1;
-  // Tiles are drawn larger than they appear and then scaled down, so the
-  // bitmap has to cover the drawn box as well as the on-screen box.
-  const cssLong = Math.ceil(Math.max(rect.width, rect.height, tile.offsetWidth, tile.offsetHeight, 1));
-  return { css: cssLong, device: Math.ceil(cssLong * dpr) };
+  // Cards near the camera are drawn larger and then scaled down, so the drawn box is the one to fill.
+  const w = Math.max(tile.offsetWidth, 1);
+  const h = Math.max(tile.offsetHeight, 1);
+  const ar = largest?.width && largest.height ? largest.width / largest.height : w / h;
+  return { css: Math.ceil(Math.max(w, h * ar)), device: Math.ceil(neededLong(w, h, ar) * (window.devicePixelRatio || 1)) };
 }
 
 export function CardImage({
@@ -72,14 +77,13 @@ export function CardImage({
   useEffect(() => {
     const node = wrapRef.current;
     if (!node || !list.length) return;
+    // The picture that is showing stays until its better copy has loaded.
     loadedLong.current = 0;
-    setReady(false);
-    setCurrent("");
-    setKeptWidth(0);
     let cancel: (() => void) | undefined;
+    let stopped = false;
 
     const load = async () => {
-      const needed = neededPixels(node);
+      const needed = neededPixels(node, list.at(-1));
       setSizes(`${needed.css}px`);
       const next = pickVariant(list, needed.device, loadedLong.current);
       if (!next.url) return;
@@ -91,6 +95,7 @@ export function CardImage({
         image.onerror = () => reject(new Error("image failed"));
         image.src = next.url;
       });
+      if (stopped) return;
       loadedLong.current = Math.max(loadedLong.current, longSide(next) || needed.device);
       setKeptWidth(loadedLong.current);
       setCurrent(next.url);
@@ -117,13 +122,14 @@ export function CardImage({
 
     const upgrade = window.setInterval(() => {
       if (!loadedLong.current) return;
-      const needed = neededPixels(node);
+      const needed = neededPixels(node, list.at(-1));
       setSizes(`${needed.css}px`);
       const next = pickVariant(list, needed.device, loadedLong.current);
       if (longSide(next) > loadedLong.current) void load().catch(() => undefined);
     }, 350);
 
     return () => {
+      stopped = true;
       cancel?.();
       observer.disconnect();
       window.clearInterval(upgrade);

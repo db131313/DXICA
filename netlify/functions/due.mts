@@ -1,8 +1,10 @@
 import type { Config } from "@netlify/functions";
+import { readJobSecret } from "../lib/job-secret.mjs";
 
 export default async () => {
   const origin = process.env.URL ?? process.env.APP_URL ?? "http://localhost:3000";
-  const secret = process.env.JOB_SECRET ?? process.env.BETTER_AUTH_SECRET ?? "";
+  const secret = await readJobSecret();
+  if (!secret) return;
   const listed = await fetch(`${origin}/api/jobs`, {
     method: "POST",
     headers: { "content-type": "application/json", "x-dxica-job": secret },

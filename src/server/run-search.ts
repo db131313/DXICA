@@ -55,33 +55,52 @@ function isCurrent(pageId: string, runId: string): boolean {
   return pageRuns().get(pageId)?.id === runId;
 }
 
+/** Another server may have started a newer search for this page, so the database has the final say. */
+export async function claimSearchRun(pageId: string, runId: string): Promise<void> {
+  if (!isCurrent(pageId, runId)) return;
+  await requireDb().update(pages).set({ searchRunId: runId, searchStatus: "running", searchMessage: "Searching" }).where(eq(pages.id, pageId));
+}
+
+async function stillCurrent(pageId: string, runId: string): Promise<boolean> {
+  if (!isCurrent(pageId, runId)) return false;
+  const [row] = await requireDb().select({ runId: pages.searchRunId }).from(pages).where(eq(pages.id, pageId));
+  if (row?.runId === runId) return true;
+  pageRuns().get(pageId)?.controller.abort();
+  return false;
+}
+
 async function clearResults(pageId: string) {
   await requireDb().delete(items).where(eq(items.pageId, pageId));
 }
 
 export async function searchPage(pageId: string, query: string, platform?: string, mode: "replace" | "refresh" = "replace", runId?: string) {
-  const run = runId && pageRuns().get(pageId)?.id === runId ? pageRuns().get(pageId)! : prepareSearchRun(pageId);
+  const claimed = runId !== undefined;
+  // A newer search replaced this one before it started.
+  if (claimed && !isCurrent(pageId, runId)) return;
+  const run = claimed ? pageRuns().get(pageId)! : prepareSearchRun(pageId);
   try {
-    if (!isCurrent(pageId, run.id)) return;
+    if (!claimed) await claimSearchRun(pageId, run.id);
+    if (!(await stillCurrent(pageId, run.id))) return;
     if (mode === "replace") {
       await withPageLock(pageId, async () => {
-        if (!isCurrent(pageId, run.id)) return;
+        if (!(await stillCurrent(pageId, run.id))) return;
         await clearResults(pageId);
       });
     }
-    if (!isCurrent(pageId, run.id)) return;
+    if (!(await stillCurrent(pageId, run.id))) return;
     await setSearchState(pageId, "running", "Searching");
     let count = 0;
     let googleNote = "";
+    let finished = false;
     for await (const event of runSearch(query, { platform, skipCache: mode === "refresh", signal: run.controller.signal })) {
-      if (!isCurrent(pageId, run.id) || run.controller.signal.aborted) return;
+      if (!(await stillCurrent(pageId, run.id)) || run.controller.signal.aborted) return;
       if (event.type === "cards") {
         await withPageLock(pageId, async () => {
-          if (!isCurrent(pageId, run.id)) return;
+          if (!(await stillCurrent(pageId, run.id))) return;
           await saveFoundCards(pageId, event.cards, mode === "replace" ? "replace" : "refresh");
-          if (!isCurrent(pageId, run.id)) return;
+          if (!(await stillCurrent(pageId, run.id))) return;
           if (mode === "replace") await applyMixedOrder(pageId, event.cards);
-          if (!isCurrent(pageId, run.id)) return;
+          if (!(await stillCurrent(pageId, run.id))) return;
           const rows = await requireDb().select().from(items).where(eq(items.pageId, pageId));
           count = rows.filter((row) => !row.hidden).length;
           await setSearchState(pageId, "running", googleNote ? `${count} results. ${googleNote}` : `${count} results`);
@@ -89,12 +108,13 @@ export async function searchPage(pageId: string, query: string, platform?: strin
       } else if (event.type === "status") {
         if (event.message.includes("Google search is off:")) googleNote = event.message.replace(/^Searching\.\s*/, "");
         await withPageLock(pageId, async () => {
-          if (!isCurrent(pageId, run.id)) return;
+          if (!(await stillCurrent(pageId, run.id))) return;
           await setSearchState(pageId, "running", event.message);
         });
       } else if (event.type === "done") {
+        finished = true;
         await withPageLock(pageId, async () => {
-          if (!isCurrent(pageId, run.id)) return;
+          if (!(await stillCurrent(pageId, run.id))) return;
           const rows = await requireDb().select().from(items).where(eq(items.pageId, pageId));
           count = rows.filter((row) => !row.hidden).length;
           const failed = event.reports.filter((report) => !report.ok && !report.missingKey).map((report) => report.name);
@@ -116,8 +136,15 @@ export async function searchPage(pageId: string, query: string, platform?: strin
         });
       }
     }
+    if (!finished && (await stillCurrent(pageId, run.id))) {
+      // The time limit ended the search. Keep what was found instead of leaving the page searching forever.
+      await setSearchState(pageId, count ? "done" : "error", count ? `${count} results` : "The search took too long. Try again.");
+      if (mode === "refresh" && count) {
+        await requireDb().update(pages).set({ lastRefreshAt: new Date(), updatedAt: new Date() }).where(eq(pages.id, pageId));
+      }
+    }
   } catch (error) {
-    if (!isCurrent(pageId, run.id) || run.controller.signal.aborted) return;
+    if (!(await stillCurrent(pageId, run.id)) || run.controller.signal.aborted) return;
     console.error("DXICA: search failed", error);
     await setSearchState(pageId, "error", "Search failed. Try again.");
   }

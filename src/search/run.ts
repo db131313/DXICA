@@ -1,5 +1,6 @@
 import { LIMITS } from "@/config/limits";
 import { env } from "@/server/env";
+import { onNetlify } from "@/server/platform";
 import { monthlyBudgetUsd } from "@/server/env";
 import { requireDb } from "@/server/db/holder";
 import { scrapeRuns, searchCache } from "@/server/db/schema";
@@ -21,7 +22,7 @@ import {
 import { apifyInstagram, apifyTiktok, apifyX } from "./apify";
 import { mixCards, rankGoogleCards } from "./dedupe";
 import { enrichCardImage, prepareCardImage } from "./images";
-import { GOOD_IMAGE_TARGET, largeFilterLooksReal, rankImageCards, splitSoftPreviews } from "./image-rank";
+import { GOOD_IMAGE_TARGET, MIN_IMAGE_LONG, largeFilterLooksReal, rankImageCards, reportedLong, splitSoftPreviews } from "./image-rank";
 import { mapPool } from "./pool";
 import { parseQuery, type ParsedPart } from "./query";
 import { keepRelevantCards } from "./relevance";
@@ -34,7 +35,7 @@ export type SearchEvent =
   | { type: "cards"; cards: FoundCard[]; source: string }
   | { type: "done"; reports: SourceReport[]; note?: string };
 
-export const SEARCH_CACHE_VERSION = "hires-webp-v6";
+export const SEARCH_CACHE_VERSION = "hires-webp-v7";
 
 export const GOOGLE_OFF = {
   missing: "Google search is off: Serper key missing",
@@ -79,26 +80,38 @@ async function writeCache(query: string, cards: FoundCard[], platform?: string) 
     .onConflictDoUpdate({ target: searchCache.queryHash, set: { results: cards, createdAt: new Date() } });
 }
 
+/** Large enough to show before we have made our own copies. Google's small previews never are. */
+export function showsWell(card: FoundCard): boolean {
+  return card.img.startsWith("https:") && reportedLong(card) >= MIN_IMAGE_LONG;
+}
+
+function firstLook(cards: FoundCard[]): FoundCard[] {
+  return rankImageCards(cards.filter((card) => card.kind === "image" && showsWell(card))).slice(0, LIMITS.keywordImageLimit);
+}
+
+const FEW_IMAGES = 20;
+
 async function prepareCards(cards: FoundCard[], signal: AbortSignal): Promise<FoundCard[]> {
   const images = cards.filter((card) => card.kind === "image" || card.sourceType === "serper-images" || card.sourceType === "wikimedia" || card.sourceType === "openverse");
   const rest = cards.filter((card) => !images.includes(card));
-  const reserve = rankImageCards(images);
-  const chosen = reserve.slice(0, Math.max(LIMITS.keywordImageLimit, GOOD_IMAGE_TARGET));
-  const spare = reserve.slice(chosen.length);
-  const prepared = await mapPool(chosen, LIMITS.imageFetchConcurrency, (card) => prepareCardImage(card, signal).catch(() => ({ card, replace: false })));
-  const kept: FoundCard[] = [];
-  for (const row of prepared) {
-    if (!row.replace) {
-      kept.push(row.card);
-      continue;
+  const queue = rankImageCards(images);
+  const kept: { card: FoundCard; at: number }[] = [];
+  const missed: { card: FoundCard; at: number }[] = [];
+  // Every slot takes the next picture in rank order until there are enough, so one slow site never holds up the rest.
+  await mapPool(queue, LIMITS.imageFetchConcurrency, async (card, at) => {
+    if (kept.length >= LIMITS.keywordImageLimit || signal.aborted) {
+      if (signal.aborted && showsWell(card)) missed.push({ card, at });
+      return;
     }
-    const next = spare.shift();
-    if (!next) continue;
-    const filled = await prepareCardImage(next, signal).catch(() => ({ card: next, replace: false }));
-    if (!filled.replace) kept.push(filled.card);
-  }
+    const row = await prepareCardImage(card, signal).catch(() => ({ card, replace: true }));
+    if (!row.replace) kept.push({ card: row.card, at });
+    else if (showsWell(card)) missed.push({ card, at });
+  });
+  // Some sites answer browsers but not servers. When too few copies worked, use those originals directly.
+  if (kept.length < FEW_IMAGES) kept.push(...missed.sort((a, b) => a.at - b.at).slice(0, FEW_IMAGES - kept.length));
+  const sharp = kept.sort((a, b) => a.at - b.at).slice(0, Math.max(LIMITS.keywordImageLimit, FEW_IMAGES)).map((row) => row.card);
   const others = await mapPool(rest, LIMITS.imageFetchConcurrency, (card) => enrichCardImage(card, signal).catch(() => card));
-  return splitSoftPreviews(dropMeasuredSmall([...kept, ...others]));
+  return splitSoftPreviews(dropMeasuredSmall([...sharp, ...others]));
 }
 
 /** Trust measured pixels. Drop images under 800px when 20 sharper cards remain. */
@@ -184,7 +197,7 @@ async function jobsForPart(part: ParsedPart, platform: string | undefined, signa
 }
 
 function combineSignal(signal?: AbortSignal): AbortSignal {
-  const timeout = AbortSignal.timeout(LIMITS.searchTimeoutMs);
+  const timeout = AbortSignal.timeout(onNetlify() ? LIMITS.searchTimeoutNetlifyMs : LIMITS.searchTimeoutMs);
   if (!signal) return timeout;
   return AbortSignal.any([timeout, signal]);
 }
@@ -203,6 +216,7 @@ async function runJobs(
   notes: string[],
   onCards: (cards: FoundCard[], source: string) => SearchEvent,
   rank: () => FoundCard[],
+  stopped: () => boolean,
   filter?: (cards: FoundCard[]) => FoundCard[],
 ): Promise<AsyncGenerator<SearchEvent>> {
   async function* generate() {
@@ -223,7 +237,7 @@ async function runJobs(
     const preparing = new Map<number, Promise<Settled>>();
     const batchAt = new Map<number, number>();
     while (fetching.size || preparing.size) {
-      if (signal.aborted) return;
+      if (stopped()) return;
       const finished = await Promise.race([
         ...[...fetching.entries()].map(async ([index, pending]) => ({ kind: "fetch" as const, index, result: await pending })),
         ...[...preparing.entries()].map(async ([index, pending]) => ({ kind: "prepare" as const, index, result: await pending })),
@@ -239,9 +253,11 @@ async function runJobs(
           continue;
         }
         batchAt.set(finished.index, collected.length);
-        collected.push(finished.result.cards);
+        // Until pictures are checked, show only the ones that are already large.
+        const first = firstLook(finished.result.cards);
+        collected.push(first);
         const mixed = rank();
-        if (mixed.length) yield onCards(mixed, finished.result.name);
+        if (first.length && mixed.length) yield onCards(mixed, finished.result.name);
         preparing.set(
           finished.index,
           prepareCards(finished.result.cards, signal)
@@ -286,6 +302,8 @@ export async function* runSearch(query: string, options: { platform?: string; sk
   yield { type: "status", message: googleOff ? `Searching. ${googleOff}` : "Searching" };
   const reports: SourceReport[] = [];
   const collected: FoundCard[][] = [];
+  // A newer search stops this one. Running out of time does not: whatever is ready stays and gets saved.
+  const stopped = () => Boolean(options.signal?.aborted);
   const background: SourceJob[] = [];
   let usedGoogle = Boolean(serperUsable && keywordQuery);
   let serperAttempted = false;
@@ -318,14 +336,14 @@ export async function* runSearch(query: string, options: { platform?: string; sk
   const otherJobs = planned.filter((job) => !keywordJobs.includes(job));
   const keywordFallbackFilter = keywordQuery && !serperUsable ? (cards: FoundCard[]) => keepRelevantCards(cards, keywordQuery) : undefined;
 
-  const firstPass = await runJobs(keywordJobs, signal, collected, reports, notes, (cards, source) => ({ type: "cards", cards, source }), rank, keywordFallbackFilter);
+  const firstPass = await runJobs(keywordJobs, signal, collected, reports, notes, (cards, source) => ({ type: "cards", cards, source }), rank, stopped, keywordFallbackFilter);
   for await (const event of firstPass) {
-    if (signal.aborted) return;
+    if (stopped()) return;
     yield event;
   }
-  const otherPass = await runJobs(otherJobs, signal, collected, reports, notes, (cards, source) => ({ type: "cards", cards, source }), rank);
+  const otherPass = await runJobs(otherJobs, signal, collected, reports, notes, (cards, source) => ({ type: "cards", cards, source }), rank, stopped);
   for await (const event of otherPass) {
-    if (signal.aborted) return;
+    if (stopped()) return;
     yield event;
   }
 
@@ -349,10 +367,11 @@ export async function* runSearch(query: string, options: { platform?: string; sk
         notes,
         (cards, source) => ({ type: "cards", cards, source }),
         () => mixCards(collected),
+        stopped,
         (cards) => keepRelevantCards(cards, keywordQuery),
       );
       for await (const event of fallbackPass) {
-        if (signal.aborted) return;
+        if (stopped()) return;
         yield event;
       }
     }
@@ -378,7 +397,7 @@ export async function* runSearch(query: string, options: { platform?: string; sk
     }
   }
 
-  if (signal.aborted) return;
+  if (stopped()) return;
   const finalCards = usedGoogle ? rankGoogleCards(collected.flat()) : mixCards(collected);
   if (usedGoogle && finalCards.length) await writeCache(query, finalCards, options.platform);
   if (k.serper && paid && serperAttempted) {

@@ -1,6 +1,7 @@
 import { LIMITS } from "@/config/limits";
 import { env, isPublishedApp } from "@/server/env";
 import type { Owner } from "@/server/owner";
+import { onNetlify } from "@/server/platform";
 import { hitLimit } from "@/server/rate-limit";
 
 export type SearchLimitKind = "hourly" | "daily" | "monthly" | "serper-credits";
@@ -20,7 +21,9 @@ export function searchBudgetKeys(owner: Owner): { hourly: string; daily: string 
 /** Live published hosts keep hourly and daily caps. Preview and local may turn them off. */
 export function livePublishedSite(): boolean {
   if (isPublishedApp()) return true;
-  return process.env.CONTEXT === "production";
+  const context = process.env.CONTEXT;
+  if (context) return context === "production";
+  return onNetlify();
 }
 
 export function hourlyAndDailyLimitsOff(): boolean {

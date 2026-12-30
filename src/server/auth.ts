@@ -3,9 +3,18 @@ import { drizzleAdapter } from "better-auth/adapters/drizzle";
 import { nextCookies } from "better-auth/next-js";
 import { requireDb } from "./db/holder";
 import * as schema from "./db/schema";
-import { appUrl, authSecret, env, featureFlags } from "./env";
+import { appDomain, appUrl, authSecret, env, featureFlags } from "./env";
 import { originForDomain } from "./hosts";
 import { sendEmail } from "./services/email";
+
+/** The live domain with and without www, plus this site's own netlify.app address. */
+export function trustedAppOrigins(): string[] {
+  const live = originForDomain(appDomain());
+  const list = [appUrl(), live, live.replace("://", "://www."), "http://localhost:3000", "http://127.0.0.1:3000"];
+  const site = env().SITE_NAME;
+  if (site) list.push(`https://${site}.netlify.app`);
+  return [...new Set(list)];
+}
 
 function createAuth() {
   const flags = featureFlags();
@@ -27,7 +36,7 @@ function createAuth() {
           },
         }
       : undefined,
-    trustedOrigins: [appUrl(), originForDomain(env().APP_DOMAIN ?? "localhost:3000"), "http://localhost:3000", "http://127.0.0.1:3000"],
+    trustedOrigins: trustedAppOrigins(),
     advanced: {
       cookiePrefix: "dxica",
       defaultCookieAttributes: {

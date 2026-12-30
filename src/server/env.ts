@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { originForDomain } from "./hosts";
+import { configuredAppDomain, onNetlify } from "./platform";
 
 const optional = z.string().optional().transform((value) => {
   const trimmed = value?.trim();
@@ -20,6 +21,7 @@ const schema = z.object({
   SITE_ID: optional,
   NETLIFY_AUTH_TOKEN: optional,
   NETLIFY_SITE_NAME: optional,
+  SITE_NAME: optional,
   SERPER_API_KEY: optional,
   APIFY_TOKEN: optional,
   GITHUB_TOKEN: optional,
@@ -75,11 +77,14 @@ export function databaseUrl(): string | undefined {
 }
 
 export function appDomain(): string {
-  return env().APP_DOMAIN ?? "localhost:3000";
+  return configuredAppDomain();
 }
 
 export function appUrl(): string {
-  return env().APP_URL ?? env().BETTER_AUTH_URL ?? env().URL ?? originForDomain(appDomain());
+  const explicit = env().APP_URL ?? env().BETTER_AUTH_URL;
+  if (explicit) return explicit;
+  if (onNetlify()) return originForDomain(appDomain());
+  return env().URL ?? originForDomain(appDomain());
 }
 
 export function dataDir(): string {
