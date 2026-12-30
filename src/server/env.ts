@@ -1,6 +1,3 @@
-import { randomBytes } from "node:crypto";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import path from "node:path";
 import { z } from "zod";
 import { originForDomain } from "./hosts";
 
@@ -66,8 +63,12 @@ export function allowLocalServices(): boolean {
  * A production process with no database URL and no auth secret is a no-key preview.
  * It can show the start page and labelled sample results.
  */
+export function isPublishedApp(): boolean {
+  return (process.env.CURSOR_APP_ID?.trim() ?? "") !== "";
+}
+
 export function isKeylessPreview(): boolean {
-  return isProduction() && !env().DATABASE_URL && !env().BETTER_AUTH_SECRET;
+  return isProduction() && !env().DATABASE_URL && !env().BETTER_AUTH_SECRET && !isPublishedApp();
 }
 
 export function appDomain(): string {
@@ -86,28 +87,20 @@ export function dataDir(): string {
   return env().DXICA_DATA_DIR ?? ".data";
 }
 
-function generatedSigningSecret(): string {
-  const dir = path.resolve(process.cwd(), dataDir());
-  mkdirSync(dir, { recursive: true });
-  const file = path.join(dir, "signing-secret");
-  try {
-    const existing = readFileSync(file, "utf8").trim();
-    if (existing.length >= 32) return existing;
-  } catch {
-    // The first local or preview start creates the file.
-  }
-  const created = randomBytes(32).toString("hex");
-  writeFileSync(file, created, { mode: 0o600 });
-  return created;
+const secretCache = globalThis as unknown as { dxicaSigningSecret?: string };
+
+export function setSigningSecret(secret: string) {
+  secretCache.dxicaSigningSecret = secret;
 }
 
 export function authSecret(): string {
   const secret = env().BETTER_AUTH_SECRET ?? env().DRAFT_COOKIE_SECRET;
   if (secret) return secret;
-  if (isProduction() && !isKeylessPreview()) {
+  if (secretCache.dxicaSigningSecret) return secretCache.dxicaSigningSecret;
+  if (isProduction() && !isKeylessPreview() && !isPublishedApp()) {
     throw new Error("BETTER_AUTH_SECRET is required in production.");
   }
-  return generatedSigningSecret();
+  throw new Error("Signing secret is not ready. Call boot() first.");
 }
 
 export function draftSecret(): string {
@@ -156,7 +149,7 @@ export function featureFlags() {
     youtube,
     apify,
     x,
-    sampleData: !firecrawl && (allowLocalServices() || isKeylessPreview()),
+    sampleData: !firecrawl && (allowLocalServices() || isKeylessPreview() || isPublishedApp()),
     localBilling: !stripe && allowLocalServices(),
     localDomains: !domains && allowLocalServices(),
   };

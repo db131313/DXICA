@@ -55,7 +55,7 @@ export default async function SitePage({ params }: { params: Promise<{ host: str
   });
   const bare = host.split(":")[0] ?? host;
   const liveDomain = await liveDomainForPage(data.page.id);
-  if (liveDomain && data.page.handle && bare.startsWith(`${data.page.handle}.`)) {
+  if (liveDomain && /^[a-z0-9.-]+\.[a-z]{2,}$/.test(liveDomain) && data.page.handle && bare.startsWith(`${data.page.handle}.`)) {
     redirect(`http://${liveDomain}`);
   }
   const items = visibleItems(data.items, true);

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { fetchJson, resolvePublicIp } from "./fetcher";
+import { fetchJson, fetchPublic, resolvePublicIp } from "./fetcher";
 import { assertPublicHttpUrl, isBlockedIp } from "./ssrf";
 
 describe("ssrf", () => {
@@ -10,6 +10,11 @@ describe("ssrf", () => {
     expect(isBlockedIp("172.16.0.2")).toBe(true);
     expect(isBlockedIp("169.254.169.254")).toBe(true);
     expect(isBlockedIp("8.8.8.8")).toBe(false);
+    expect(isBlockedIp("::")).toBe(true);
+    expect(isBlockedIp("::ffff:127.0.0.1")).toBe(true);
+    expect(isBlockedIp("::ffff:169.254.169.254")).toBe(true);
+    expect(isBlockedIp("::ffff:7f00:1")).toBe(true);
+    expect(isBlockedIp("0:0:0:0:0:ffff:127.0.0.1")).toBe(true);
   });
 
   it("rejects non-http schemes and local hosts", () => {
@@ -25,5 +30,11 @@ describe("ssrf", () => {
 
   it("rejects a hostname that resolves to a private address", async () => {
     await expect(resolvePublicIp("localhost")).rejects.toThrow(/not allowed/);
+  });
+
+  it("rejects mapped and unspecified addresses before an image fetch connects", async () => {
+    expect(() => assertPublicHttpUrl("http://[::]/")).toThrow(/not allowed/);
+    expect(() => assertPublicHttpUrl("http://[::ffff:127.0.0.1]/image.png")).toThrow(/not allowed/);
+    await expect(fetchPublic("http://[::ffff:169.254.169.254]/latest", AbortSignal.timeout(1000))).rejects.toThrow(/not allowed/);
   });
 });

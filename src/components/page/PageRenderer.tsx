@@ -1,5 +1,6 @@
 "use client";
 
+import { safeHref, safeImageSrc } from "@/lib/safe-url";
 import { renderCss } from "@/styles/css";
 import { googleFontsHref, GOOGLE_FONTS } from "@/styles/fonts";
 import { shuffleTheme, themeById } from "@/styles/themes";
@@ -42,7 +43,7 @@ export function PageRenderer({
     ? shuffleTheme(Number(design.themeId.slice("shuffle-".length)) || 1, design.locks)
     : themeById(design.themeId);
   const fonts = [...theme.fonts, ...GOOGLE_FONTS.slice(0, 2)];
-  const css = renderCss(design, theme.slots, "[data-page-root]", theme.id) + (customCss ?? "");
+  const css = (renderCss(design, theme.slots, "[data-page-root]", theme.id) + (customCss ?? "")).replace(/</g, "\\3c ");
   const feed = blocks.find((block) => block.type === "feed") ?? { id: "feed", type: "feed", content: {} };
 
   return (
@@ -57,11 +58,11 @@ export function PageRenderer({
             data-block-type="header"
             data-slot="frame"
           >
-            {profile.avatarUrl ? (
+            {safeImageSrc(profile.avatarUrl) ? (
               // eslint-disable-next-line @next/next/no-img-element
               <img
                 data-page-slot="avatar"
-                src={profile.avatarUrl}
+                src={safeImageSrc(profile.avatarUrl)}
                 alt=""
                 width={88}
                 height={88}
@@ -121,11 +122,11 @@ export function PageRenderer({
                     : undefined
                 }
               >
-                {item.image ? (
+                {safeImageSrc(item.image) ? (
                   // eslint-disable-next-line @next/next/no-img-element
                   <img
                     data-slot="media"
-                    src={item.image}
+                    src={safeImageSrc(item.image)}
                     alt={item.title}
                     onClick={
                       mode === "editor"
@@ -180,7 +181,7 @@ export function PageRenderer({
                 <div className="dxica-card-foot">
                   <span data-slot="sourceIcon" aria-hidden="true" />
                   <div data-slot="meta">{sourceLabel(item.sourceType)}</div>
-                  <a data-slot="button" href={item.url} rel="noreferrer">
+                  <a data-slot="button" href={safeHref(item.url)} rel="noreferrer">
                     Open
                   </a>
                 </div>
@@ -243,7 +244,7 @@ function ExtraBlock({
       {block.type === "text" || block.type === "quote" ? <p data-slot="text">{content.text || (block.type === "quote" ? "Quote" : "Text")}</p> : null}
       {block.type === "quote" ? <p data-slot="meta">{content.label || ""}</p> : null}
       {block.type === "link" || block.type === "social" || block.type === "embed" ? (
-        <a data-slot="button" href={content.href || "#"}>
+        <a data-slot="button" href={safeHref(content.href)} rel="noreferrer">
           {content.label || (block.type === "embed" ? "Play" : "Link")}
         </a>
       ) : null}

@@ -1,6 +1,8 @@
 import { and, eq } from "drizzle-orm";
 import { LIMITS, refreshIntervalMs } from "@/config/limits";
 import { canonicalizeUrl, connectorFor, placementForScore, rankKeywordItems, scoreIdentity } from "@/scraper";
+import { fetchPublic } from "@/scraper/fetcher";
+import { isSafeHttpUrl, safeImageSrc } from "@/lib/safe-url";
 import type { FetchKeys, NormalizedItem, SourceType } from "@/scraper/types";
 import { requireDb } from "./db/holder";
 import { items, pages, scrapeRuns, searchCache, sources } from "./db/schema";
@@ -31,17 +33,21 @@ async function monthSpend(): Promise<number> {
 }
 
 async function copyImage(url: string): Promise<string> {
-  if (url.startsWith("/") || url.startsWith("data:")) return url;
+  if (url.startsWith("/") || url.startsWith("data:image/")) return url;
+  if (!isSafeHttpUrl(url)) return "";
   try {
-    const response = await fetch(url, { signal: AbortSignal.timeout(8000) });
-    if (!response.ok) return url;
-    const buf = Buffer.from(await response.arrayBuffer());
+    const fetched = await fetchPublic(url, AbortSignal.timeout(8000));
+    if (fetched.status < 200 || fetched.status >= 300) return url;
     const sharp = (await import("sharp")).default;
-    const webp = await sharp(buf).rotate().resize({ width: 1400, withoutEnlargement: true }).webp({ quality: 74 }).toBuffer();
+    const webp = await sharp(fetched.body).rotate().resize({ width: 1400, withoutEnlargement: true }).webp({ quality: 74 }).toBuffer();
     return storeBytes(webp, "image/webp", "webp");
   } catch {
     return url;
   }
+}
+
+function storedItemUrl(url: string): string | null {
+  return isSafeHttpUrl(url) ? url : null;
 }
 
 export async function runSource(sourceId: string, opts?: { manual?: boolean }): Promise<{ changed: boolean; count: number }> {
@@ -110,6 +116,9 @@ export async function runSource(sourceId: string, opts?: { manual?: boolean }): 
 
     if (fetched.profile) {
       const profile = { ...(page.profile as Record<string, unknown>), ...fetched.profile };
+      if (typeof profile.avatarUrl === "string") {
+        profile.avatarUrl = safeImageSrc(profile.avatarUrl) ?? "";
+      }
       await db.update(pages).set({ profile, updatedAt: new Date() }).where(eq(pages.id, page.id));
     }
 
@@ -148,11 +157,13 @@ export async function runSource(sourceId: string, opts?: { manual?: boolean }): 
     };
 
     for (const item of incoming) {
+      const itemUrl = storedItemUrl(item.url);
+      if (!itemUrl) continue;
       const media = [];
       for (const entry of item.media) {
         if (entry.type === "image" && (item.sourceType === "instagram" || item.sourceType === "tiktok" || entry.url.startsWith("http"))) {
           media.push({ ...entry, url: await copyImage(entry.url) });
-        } else {
+        } else if (entry.url.startsWith("/") || isSafeHttpUrl(entry.url) || entry.url.startsWith("data:image/")) {
           media.push(entry);
         }
       }
@@ -182,7 +193,7 @@ export async function runSource(sourceId: string, opts?: { manual?: boolean }): 
             media,
             metrics: item.metrics,
             raw: item.raw,
-            url: item.url,
+            url: itemUrl,
             canonicalUrl: item.canonicalUrl,
             identityScore: score,
             updatedAt: now,
@@ -198,7 +209,7 @@ export async function runSource(sourceId: string, opts?: { manual?: boolean }): 
           sourceType: item.sourceType,
           externalId: item.externalId,
           kind: item.kind,
-          url: item.url,
+          url: itemUrl,
           canonicalUrl: item.canonicalUrl,
           title: item.title,
           text: item.text,

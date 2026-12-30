@@ -1,12 +1,11 @@
 import { randomBytes } from "node:crypto";
-import { mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
-import path from "node:path";
 import { hashPassword } from "better-auth/crypto";
 import { eq } from "drizzle-orm";
 import { requireDb } from "./holder";
 import { account, blocks, items, pages, pageVersions, session, sources, user } from "./schema";
-import { dataDir, isProduction } from "../env";
+import { isProduction } from "../env";
 import { newId } from "../ids";
+import { readSetting, writeSetting } from "../settings";
 
 export const DEMO_EMAIL = "demo@dxica.local";
 export const DEMO_HANDLE = "demo";
@@ -15,27 +14,13 @@ function randomPassword() {
   return randomBytes(18).toString("base64url");
 }
 
-function localDemoPasswordFile() {
-  return path.join(path.resolve(process.cwd(), dataDir()), "demo-login");
-}
-
 /** One local password shared by every server isolate. It is not stored in the repo. */
-function localDemoPassword() {
-  const file = localDemoPasswordFile();
-  mkdirSync(path.dirname(file), { recursive: true });
-  try {
-    const existing = readFileSync(file, "utf8").trim();
-    if (existing.length >= 16) return existing;
-  } catch {
-    // The first local start creates the file.
-  }
+async function localDemoPassword() {
+  const existing = await readSetting("demo-login");
+  if (existing && existing.length >= 16) return existing;
   const created = randomPassword();
-  try {
-    writeFileSync(file, created, { flag: "wx", mode: 0o600 });
-    return created;
-  } catch {
-    return readFileSync(file, "utf8").trim();
-  }
+  await writeSetting("demo-login", created);
+  return (await readSetting("demo-login")) ?? created;
 }
 
 export async function seedDemo() {
@@ -44,11 +29,6 @@ export async function seedDemo() {
   const now = new Date();
   let ownerUserId: string | null = null;
   if (isProduction()) {
-    try {
-      unlinkSync(localDemoPasswordFile());
-    } catch {
-      // Production does not keep a local demo password.
-    }
     if (existing) {
       await db
         .update(account)
@@ -57,7 +37,7 @@ export async function seedDemo() {
       await db.delete(session).where(eq(session.userId, existing.id));
     }
   } else {
-    const password = localDemoPassword();
+    const password = await localDemoPassword();
     const hashed = await hashPassword(password);
     ownerUserId = existing?.id ?? newId("user");
     if (existing) {

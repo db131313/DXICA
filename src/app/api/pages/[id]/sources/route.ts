@@ -10,6 +10,9 @@ import { getOwner, getSessionUser } from "@/server/owner";
 import { runSource } from "@/server/pipeline";
 import { eq } from "drizzle-orm";
 import { placementForScore, scoreIdentity } from "@/scraper";
+import { LIMITS } from "@/config/limits";
+import { hitLimit } from "@/server/rate-limit";
+import { allowLocalServices } from "@/server/env";
 
 const schema = z.object({ input: z.string().trim().min(1).max(300) });
 
@@ -22,6 +25,14 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
   if (!page) return NextResponse.json({ error: "Page not found." }, { status: 404 });
   const parsed = schema.safeParse(await request.json());
   if (!parsed.success) return NextResponse.json({ error: "Enter a handle or URL." }, { status: 400 });
+  const ip = request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "local";
+  const sourceCap = allowLocalServices() ? LIMITS.searchesPerHourLocal : LIMITS.searchesPerHour;
+  const ownerKey = owner.kind === "user" ? owner.userId : owner.tokenHash;
+  const ipLimit = await hitLimit(`source-ip:${ip}`, sourceCap, 3600_000);
+  const ownerLimit = await hitLimit(`source-owner:${ownerKey}`, sourceCap, 3600_000);
+  if (!ipLimit.ok || !ownerLimit.ok) {
+    return NextResponse.json({ error: "Source limit reached. Try again in an hour." }, { status: 429 });
+  }
   const detected = detectSource(parsed.data.input);
   if (!detected) return NextResponse.json({ error: "Could not read that handle or URL." }, { status: 400 });
 
