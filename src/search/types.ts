@@ -1,5 +1,11 @@
 export type CardKind = "image" | "news" | "video" | "post" | "article" | "repo" | "link";
 
+export type ImageVariant = {
+  url: string;
+  width: number;
+  height: number;
+};
+
 export type FoundCard = {
   sourceType: string;
   externalId: string;
@@ -13,6 +19,9 @@ export type FoundCard = {
   height?: number;
   ar: number;
   text?: string;
+  srcset?: string;
+  placeholder?: string;
+  variants?: ImageVariant[];
 };
 
 export type SourceReport = {

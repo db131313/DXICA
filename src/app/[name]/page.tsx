@@ -41,7 +41,7 @@ export default async function PublishedPage({ params }: { params: Promise<{ name
           <a key={card.id} href={card.url} target="_blank" rel="noopener noreferrer">
             {card.img ? (
               // eslint-disable-next-line @next/next/no-img-element
-              <img src={card.img} alt={card.title} />
+              <img src={card.img} srcSet={card.srcset} sizes="(max-width: 700px) 50vw, 240px" alt={card.title} />
             ) : (
               <span>{card.title}</span>
             )}

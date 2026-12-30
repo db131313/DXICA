@@ -6,6 +6,11 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest
 process.env.DXICA_DATA_DIR = mkdtempSync(path.join(tmpdir(), "dxica-google-"));
 process.env.SERPER_API_KEY = "test-serper-key";
 
+vi.mock("./images", () => ({
+  enrichCardImage: async (card: { img: string }) => card,
+  prepareCardImage: async (card: { img: string }) => ({ card, replace: false }),
+}));
+
 vi.mock("./keyless", async () => {
   const actual = await vi.importActual<typeof import("./keyless")>("./keyless");
   return {
@@ -50,10 +55,11 @@ describe("google-only keyword search", () => {
   it("uses only Serper for keyword searches and keeps Google ranking", async () => {
     fetchMock.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
-      const body = init?.body ? JSON.parse(String(init.body)) as { q?: string; num?: number } : {};
+      const body = init?.body ? JSON.parse(String(init.body)) as { q?: string; num?: number; tbs?: string } : {};
       if (url.includes("/images")) {
         expect(body.num).toBe(100);
         expect(body.q).toBe("hugh pool excello");
+        if (body.tbs) expect(body.tbs).toBe("isz:l");
         return jsonResponse({
           images: [
             { title: "Hugh Pool Excello 2", imageUrl: "https://img.example/2.jpg", link: "https://studio.example/2", domain: "studio.example" },

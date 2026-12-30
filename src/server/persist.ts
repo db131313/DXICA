@@ -30,6 +30,9 @@ export async function saveFoundCards(pageId: string, cards: FoundCard[], mode: "
           imageHeight: card.height ?? current.imageHeight,
           aspect: card.ar || current.aspect,
           text: card.text ?? current.text,
+          media: card.img
+            ? [{ type: "image", url: card.img, srcset: card.srcset, placeholder: card.placeholder, variants: card.variants }]
+            : current.media,
           updatedAt: now,
         })
         .where(eq(items.id, current.id));
@@ -46,7 +49,7 @@ export async function saveFoundCards(pageId: string, cards: FoundCard[], mode: "
       title: card.title,
       text: card.text,
       author: card.by,
-      media: card.img ? [{ type: "image", url: card.img }] : [],
+      media: card.img ? [{ type: "image", url: card.img, srcset: card.srcset, placeholder: card.placeholder, variants: card.variants }] : [],
       imageUrl: card.img,
       thumbUrl: card.thumb,
       imageWidth: card.width,

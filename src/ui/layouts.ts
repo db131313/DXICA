@@ -1,7 +1,7 @@
 import type { LayoutId } from "@/styles/registry";
 import { MORE_ICONS, MORE_IDS, MORE_NAMES, layoutMore } from "./layouts-more";
 
-export type TileInput = { ar: number; img?: string };
+export type TileInput = { ar: number; img?: string; tiny?: boolean };
 export type Place = { x: number; y: number; w: number; h: number; z: number; rx: number; ry: number; rz?: number; o: number; push?: number; jump?: number; helix?: number; two?: number };
 export type LayoutResult = Place[] & { height?: number };
 
@@ -18,7 +18,7 @@ const fit = (ar: number, area: number) => {
 };
 const cl = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v));
 
-export function layoutCards(
+function layoutPlaces(
   layout: LayoutId,
   tiles: TileInput[],
   opts: { W: number; H: number; size: number; gap: number; t: number; pos: number; yaw?: number; pitch?: number; mx?: number; my?: number },
@@ -87,9 +87,9 @@ export function layoutCards(
     const out: LayoutResult = tiles.map((tile, i) => {
       let cw = 1;
       let ch = 1;
-      if (i % 9 === 0 && tile.img) cw = ch = 2;
-      else if (tile.ar > 1.45 && i % 3 === 1) cw = 2;
-      else if (tile.ar < 0.8 && i % 3 === 2) ch = 2;
+      if (i % 9 === 0 && tile.img && !tile.tiny) cw = ch = 2;
+      else if (!tile.tiny && tile.ar > 1.45 && i % 3 === 1) cw = 2;
+      else if (!tile.tiny && tile.ar < 0.8 && i % 3 === 2) ch = 2;
       for (let k = 0; ; k++) {
         const x = k % c;
         const y = Math.floor(k / c);
@@ -177,18 +177,49 @@ export function layoutCards(
   }
   const n = Math.max(tiles.length, 1);
   const h = Math.min(H * 0.5, 430);
-  return tiles.map((tile, i) => {
-    const d = ((((i - opts.pos) % n) + n * 1.5) % n) - n / 2;
+  const order = tiles.map((_, i) => i);
+  const front = ((Math.round(opts.pos) % n) + n) % n;
+  if (tiles[front]?.tiny) {
+    const swap = order.find((i) => i !== front && !tiles[i]?.tiny);
+    if (swap !== undefined) {
+      order[front] = swap;
+      order[swap] = front;
+    }
+  }
+  const placed: LayoutResult = [];
+  order.forEach((tileIndex, slot) => {
+    const tile = tiles[tileIndex]!;
+    const d = ((((slot - opts.pos) % n) + n * 1.5) % n) - n / 2;
     const s = Math.sign(d);
     const m = Math.min(Math.abs(d), 1);
     const w = Math.min(h * cl(tile.ar, 0.7, 1.3), W * 0.72);
-    return put(s * (m * h * 0.62 + Math.max(Math.abs(d) - 1, 0) * h * 0.2), 0, w, h, {
+    placed[tileIndex] = put(s * (m * h * 0.62 + Math.max(Math.abs(d) - 1, 0) * h * 0.2), 0, w, h, {
       z: -m * 190 - Math.abs(d) * 22,
       ry: -s * m * 58,
       o: cl(9 - Math.abs(d), 0, 1),
       jump: Math.abs(d) > n / 2 - 1 ? 1 : 0,
     });
   });
+  return placed;
+}
+
+function shrinkTinyGrid(layout: LayoutId, tiles: TileInput[], places: LayoutResult): LayoutResult {
+  tiles.forEach((tile, i) => {
+    const place = places[i];
+    if (!tile.tiny || !place) return;
+    place.w *= 0.52;
+    place.h *= 0.52;
+  });
+  void layout;
+  return places;
+}
+
+export function layoutCards(
+  layout: LayoutId,
+  tiles: TileInput[],
+  opts: { W: number; H: number; size: number; gap: number; t: number; pos: number; yaw?: number; pitch?: number; mx?: number; my?: number },
+): LayoutResult {
+  return shrinkTinyGrid(layout, tiles, layoutPlaces(layout, tiles, opts));
 }
 
 export const LOOKS: [LayoutId, { gap: number; r: number; tone: PageTone; shadow: number; bg: number; bw: number; size: number }][] = [

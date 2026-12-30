@@ -12,9 +12,13 @@ type WikiPage = {
 
 export async function searchWikimedia(query: string, signal: AbortSignal): Promise<FoundCard[]> {
   const url =
-    "https://commons.wikimedia.org/w/api.php?action=query&format=json&generator=search&gsrnamespace=6&gsrlimit=40&prop=imageinfo&iiprop=url|size|mime|extmetadata&iiurlwidth=800&gsrsearch=" +
+    "https://commons.wikimedia.org/w/api.php?action=query&format=json&generator=search&gsrnamespace=6&gsrlimit=40&prop=imageinfo&iiprop=url|size|mime|extmetadata&iiurlwidth=1600&gsrsearch=" +
     encodeURIComponent(`${query} filetype:bitmap`);
-  const data = await getJson<{ error?: { info?: string }; query?: { pages?: Record<string, WikiPage> } }>(url, signal);
+  let data = await getJson<{ error?: { info?: string }; query?: { pages?: Record<string, WikiPage> } }>(url, signal);
+  for (let attempt = 0; data.error && /too busy/i.test(data.error.info ?? "") && attempt < 4; attempt++) {
+    await new Promise((resolve) => setTimeout(resolve, 800 * (attempt + 1)));
+    data = await getJson<{ error?: { info?: string }; query?: { pages?: Record<string, WikiPage> } }>(url, signal);
+  }
   if (data.error) throw new Error(data.error.info ?? "Wikimedia search failed.");
   return Object.values(data.query?.pages ?? {})
     .sort((a, b) => (a.index ?? 0) - (b.index ?? 0))
@@ -27,7 +31,7 @@ export async function searchWikimedia(query: string, signal: AbortSignal): Promi
       url: info!.descriptionurl ?? info!.url ?? "",
       title: (page.title ?? "Image").replace(/^File:/, "").replace(/\.\w+$/, "").replace(/_/g, " "),
       by: plainText(info!.extmetadata?.Artist?.value ?? "") || "Wikimedia Commons",
-      img: info!.thumburl ?? info!.url ?? "",
+      img: info!.url ?? info!.thumburl ?? "",
       thumb: info!.thumburl ?? info!.url ?? "",
       width: info!.width,
       height: info!.height,
@@ -37,7 +41,7 @@ export async function searchWikimedia(query: string, signal: AbortSignal): Promi
 
 export async function searchWikipediaImages(query: string, signal: AbortSignal): Promise<FoundCard[]> {
   const url =
-    "https://en.wikipedia.org/w/api.php?action=query&format=json&generator=search&gsrlimit=20&prop=pageimages|info&inprop=url&piprop=thumbnail|original&pithumbsize=800&gsrsearch=" +
+    "https://en.wikipedia.org/w/api.php?action=query&format=json&generator=search&gsrlimit=20&prop=pageimages|info&inprop=url&piprop=thumbnail|original&pithumbsize=1600&gsrsearch=" +
     encodeURIComponent(query);
   const data = await getJson<{
     query?: {
@@ -61,7 +65,7 @@ export async function searchWikipediaImages(query: string, signal: AbortSignal):
     if (extract) extracts.set(page.pageid, extract);
   }
   return pages.map((page) => {
-    const img = page.thumbnail?.source ?? page.original?.source ?? "";
+    const img = page.original?.source ?? page.thumbnail?.source ?? "";
     const width = page.original?.width ?? page.thumbnail?.width;
     const height = page.original?.height ?? page.thumbnail?.height;
     return {
@@ -82,9 +86,22 @@ export async function searchWikipediaImages(query: string, signal: AbortSignal):
 }
 
 export async function searchOpenverse(query: string, signal: AbortSignal): Promise<FoundCard[]> {
-  const data = await getJson<{
+  const url = `https://api.openverse.org/v1/images/?page_size=20&q=${encodeURIComponent(query)}`;
+  let data: {
     results?: { id?: string; title?: string; url?: string; thumbnail?: string; width?: number; height?: number; creator?: string; source?: string; foreign_landing_url?: string }[];
-  }>(`https://api.openverse.org/v1/images/?page_size=20&q=${encodeURIComponent(query)}`, signal);
+  } | undefined;
+  let lastError: unknown;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      data = await getJson(url, signal);
+      break;
+    } catch (error) {
+      lastError = error;
+      if (signal.aborted || attempt === 2) break;
+      await new Promise((resolve) => setTimeout(resolve, 700 * (attempt + 1)));
+    }
+  }
+  if (!data) throw lastError instanceof Error ? lastError : new Error("Openverse search failed.");
   return (data.results ?? [])
     .filter((row) => row.width && row.height && (row.thumbnail || row.url) && row.foreign_landing_url)
     .map((row) => ({
@@ -94,7 +111,7 @@ export async function searchOpenverse(query: string, signal: AbortSignal): Promi
       url: row.foreign_landing_url ?? row.url ?? "",
       title: row.title || query,
       by: [row.creator, row.source].filter(Boolean).join(", "),
-      img: row.thumbnail || row.url || "",
+      img: row.url || row.thumbnail || "",
       thumb: row.thumbnail || row.url || "",
       width: row.width,
       height: row.height,
@@ -150,7 +167,7 @@ export async function searchBluesky(actor: string, signal: AbortSignal): Promise
         cards.push({
           ...base,
           externalId: `${post.uri}:${image.thumb ?? image.fullsize ?? ""}`,
-          img: image.thumb ?? image.fullsize ?? "",
+          img: image.fullsize ?? image.thumb ?? "",
           thumb: image.thumb ?? image.fullsize ?? "",
           ar,
         });
@@ -179,7 +196,7 @@ export async function searchMastodon(query: string, signal: AbortSignal): Promis
       url: status.url ?? "",
       title: plainText(status.content ?? "") || "Post",
       by: status.account?.acct ? `@${status.account.acct}` : "Mastodon",
-      img: media?.preview_url ?? media?.url ?? "",
+      img: media?.url ?? media?.preview_url ?? "",
       thumb: media?.preview_url ?? media?.url ?? "",
       width: media?.meta?.original?.width,
       height: media?.meta?.original?.height,
@@ -314,7 +331,7 @@ export async function searchMastodonAccount(handle: string, signal: AbortSignal)
       url: status.url ?? "",
       title: plainText(status.content ?? "") || "Post",
       by: status.account?.acct ? `@${status.account.acct}` : `@${handle}`,
-      img: media?.preview_url ?? media?.url ?? "",
+      img: media?.url ?? media?.preview_url ?? "",
       thumb: media?.preview_url ?? media?.url ?? "",
       ar: media?.meta?.original?.width && media.meta.original.height ? media.meta.original.width / media.meta.original.height : 1,
     };
@@ -324,9 +341,12 @@ export async function searchMastodonAccount(handle: string, signal: AbortSignal)
 export async function fetchOgImage(pageUrl: string, signal: AbortSignal): Promise<string> {
   try {
     const page = await safeFetch(pageUrl, signal);
-    const match = page.text.match(/<meta[^>]+property=["']og:image["'][^>]+content=["']([^"']+)["']/i)
-      ?? page.text.match(/<meta[^>]+content=["']([^"']+)["'][^>]+property=["']og:image["']/i);
-    return match?.[1] ? new URL(match[1], page.url).toString() : "";
+    const images = [
+      ...page.text.matchAll(/<meta[^>]+(?:property|name)=["'](?:og:image(?::url|:secure_url)?|twitter:image(?::src)?)["'][^>]+content=["']([^"']+)["']/gi),
+      ...page.text.matchAll(/<meta[^>]+content=["']([^"']+)["'][^>]+(?:property|name)=["'](?:og:image(?::url|:secure_url)?|twitter:image(?::src)?)["']/gi),
+    ];
+    const first = images[0]?.[1];
+    return first ? new URL(first, page.url).toString() : "";
   } catch {
     return "";
   }

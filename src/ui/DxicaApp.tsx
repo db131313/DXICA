@@ -7,6 +7,7 @@ import { BGS, BG_FX, CARD_KEYS, MORE_FONTS, TEXT_KEYS, TONES, cardCss, defaultDe
 import { HANDLE_PLATFORMS } from "@/search/query";
 import { cardsFromBundle, designFromBundle, type Bundle, type EditorCard } from "./cards";
 import { Backdrop, FX_NAMES } from "./Backdrop";
+import { CardImage } from "./CardImage";
 import { D3, ICONS, LIVE, LOOKS, NAMES, layoutCards, type Place } from "./layouts";
 import { MORE_LOOKS, SPIN, stageTransform } from "./layouts-more";
 import { Logo } from "./Logo";
@@ -40,6 +41,24 @@ const INK: [string, string][] = [
 
 const STYLE_ICON = "M3 5h18v2H3zM3 11h18v2H3zM3 17h18v2H3zM7 3h3v6H7zM14 9h3v6h-3zM6 15h3v6H6z";
 const SHUFFLE_ICON = "M2 6h5l10 12h1v-3l5 4-5 4v-3h-2L6 8H2zM2 18h4l3-3 1 2-3 3H2zM13 9l3-3h2V3l5 4-5 4V8h-1l-3 3z";
+
+function stageCloser(layout: LayoutId, push: number): number {
+  switch (layout) {
+    case "vortex": return -120;
+    case "galaxy": return -180;
+    case "ribbon": return -160;
+    case "knot": return -220;
+    case "cube": return -240;
+    case "gyro": return -160;
+    case "bloom": return -200;
+    case "dome": return 760;
+    case "orbit":
+    case "drum":
+      return -push;
+    default:
+      return 0;
+  }
+}
 
 function hostOf(url: string) {
   try {
@@ -275,7 +294,7 @@ export function DxicaApp({
         }
       }
       if (dirtyRef.current || LIVE.has(d.layout) || tiles.some((tile) => !tile.to)) {
-        const goal = layoutCards(d.layout, tiles.map((tile) => ({ ar: Number(tile.edit.shape) || Math.max(0.5, Math.min(2.4, tile.ar)), img: val(tile, "img") })), {
+        const goal = layoutCards(d.layout, tiles.map((tile) => ({ ar: Number(tile.edit.shape) || Math.max(0.5, Math.min(2.4, tile.ar)), img: val(tile, "img"), tiny: Boolean(tile.tiny) })), {
           W, H, size: d.size, gap: d.gap, t: cam.current.t, pos: cam.current.pos, yaw: cam.current.yaw, pitch: cam.current.pitch, mx: pull.current.x, my: pull.current.y,
         });
         tiles.forEach((tile, i) => {
@@ -309,16 +328,28 @@ export function DxicaApp({
             moving = true;
           }
         }
-        el.style.transform = `translate3d(${c.x - c.w / 2}px,${c.y - c.h / 2}px,${c.z}px) rotateY(${c.ry}deg) rotateX(${c.rx + d.tilt}deg) rotateZ(${c.rz ?? 0}deg)`;
+        const dpr = window.devicePixelRatio || 1;
+        const persp = 1100;
+        const stageZ = d3 ? stageCloser(d.layout, tiles[0]?.to?.push || 0) : 0;
+        const nearZ = Math.max(c.z, tile.to.z);
+        const depth = Math.max(40, persp - (nearZ + stageZ));
+        const perspScale = d3 ? persp / depth : 1;
+        const boost = Math.min(8, Math.max(1, perspScale * dpr));
+        const layoutW = Math.max(c.w, tile.to.w, 40);
+        const layoutH = Math.max(c.h, tile.to.h, 40);
+        const drawW = layoutW * boost;
+        const drawH = layoutH * boost;
+        const show = Math.max(0.05, Math.min(c.w / layoutW, c.h / layoutH));
+        el.style.transform = `translate3d(${c.x - drawW / 2}px,${c.y - drawH / 2}px,${c.z}px) rotateY(${c.ry}deg) rotateX(${c.rx + d.tilt}deg) rotateZ(${c.rz ?? 0}deg) scale(${show / boost})`;
         const two = tile.to.two ? "1" : "";
         if (el.dataset.two !== two) el.dataset.two = two;
         const off = c.o < 0.35 ? "1" : "";
         if (el.dataset.off !== off) el.dataset.off = off;
-        if (tile.w !== c.w || tile.h !== c.h) {
-          el.style.width = `${c.w}px`;
-          el.style.height = `${c.h}px`;
-          tile.w = c.w;
-          tile.h = c.h;
+        if (tile.w !== drawW || tile.h !== drawH) {
+          el.style.width = `${drawW}px`;
+          el.style.height = `${drawH}px`;
+          tile.w = drawW;
+          tile.h = drawH;
         }
         if (tile.op !== c.o) {
           el.style.opacity = String(c.o);
@@ -355,7 +386,7 @@ export function DxicaApp({
               const old = edits.get(card.id);
               return old ? { ...card, over: old.over, edit: old.edit, hidden: old.hidden || card.hidden } : card;
             });
-            if (next.length === prev.length && next.every((card, index) => card.id === prev[index]?.id && card.img === prev[index]?.img && card.hidden === prev[index]?.hidden)) {
+            if (next.length === prev.length && next.every((card, index) => card.id === prev[index]?.id && card.img === prev[index]?.img && card.srcset === prev[index]?.srcset && card.hidden === prev[index]?.hidden)) {
               return prev;
             }
             return next;
@@ -737,16 +768,15 @@ export function DxicaApp({
                   }}
                 >
                   {img ? (
-                    // eslint-disable-next-line @next/next/no-img-element
-                    <img
+                    <CardImage
                       alt={val(card, "title")}
                       src={img}
-                      draggable={false}
-                      referrerPolicy="no-referrer"
+                      srcset={card.srcset}
+                      variants={card.variants}
+                      placeholder={card.placeholder}
                       style={{ ["--px" as string]: `${Number(card.edit.px ?? 50)}%`, ["--py" as string]: `${Number(card.edit.py ?? 50)}%`, ["--zoom" as string]: String(card.edit.zoom ?? 1) }}
-                      onError={(event) => {
+                      onError={() => {
                         if (card.edit.img) return;
-                        (event.currentTarget as HTMLImageElement).style.display = "none";
                         setCards((prev) => prev.map((row) => (row.id === card.id ? { ...row, hidden: true } : row)));
                       }}
                     />

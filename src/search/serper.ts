@@ -17,11 +17,11 @@ export function serperNum(path: string): number {
   return path === "images" ? 100 : 10;
 }
 
-async function serper<T>(path: string, q: string, key: string, signal: AbortSignal): Promise<T> {
+async function serper<T>(path: string, q: string, key: string, signal: AbortSignal, extra?: Record<string, string | number>): Promise<T> {
   const response = await fetch(`https://google.serper.dev/${path}`, {
     method: "POST",
     headers: { "Content-Type": "application/json", "User-Agent": "DXICABot/1.0 (https://dxica.local/bot; public page reader)", "X-API-KEY": key },
-    body: JSON.stringify({ q, num: serperNum(path) }),
+    body: JSON.stringify({ q, num: serperNum(path), ...extra }),
     signal,
   });
   if (!response.ok) {
@@ -32,9 +32,9 @@ async function serper<T>(path: string, q: string, key: string, signal: AbortSign
   return (await response.json()) as T;
 }
 
-export async function serperImages(q: string, key: string, signal: AbortSignal): Promise<FoundCard[]> {
-  const data = await serper<{ images?: SerperImage[] }>("images", q, key, signal);
-  return (data.images ?? []).slice(0, LIMITS.keywordImageLimit).map((row, index) => ({
+export async function serperImages(q: string, key: string, signal: AbortSignal, large = false): Promise<FoundCard[]> {
+  const data = await serper<{ images?: SerperImage[] }>("images", q, key, signal, large ? { tbs: "isz:l" } : undefined);
+  return (data.images ?? []).slice(0, LIMITS.keywordImageFetch).map((row, index) => ({
     sourceType: "serper-images",
     externalId: row.link ?? row.imageUrl ?? `${q}:${index}`,
     kind: "image" as const,
