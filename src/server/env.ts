@@ -33,6 +33,7 @@ const schema = z.object({
   EMAIL_FROM: optional,
   ADMIN_EMAIL: optional,
   SCRAPE_MONTHLY_BUDGET_USD: optional,
+  SEARCH_LIMITS_OFF: optional,
   JOB_SECRET: optional,
   DXICA_DATA_DIR: optional,
   URL: optional,

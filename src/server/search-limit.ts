@@ -17,12 +17,12 @@ export function searchBudgetKeys(owner: Owner): { hourly: string; daily: string 
   return { hourly: `search-owner:${owner.tokenHash}`, daily: "search-anonymous-day" };
 }
 
-function localSearchLimitsOff(): boolean {
-  return env().NODE_ENV === "development";
+function searchCountLimitsOff(): boolean {
+  return env().NODE_ENV === "development" || env().SEARCH_LIMITS_OFF === "true";
 }
 
 export async function takeSearchBudget(owner: Owner): Promise<{ ok: true } | { ok: false; limit: SearchLimitKind; error: string }> {
-  if (localSearchLimitsOff()) return { ok: true };
+  if (searchCountLimitsOff()) return { ok: true };
   const local = env().NODE_ENV !== "production";
   const hourlyCap = local ? LIMITS.searchesPerHourLocal : LIMITS.searchesPerHour;
   const keys = searchBudgetKeys(owner);

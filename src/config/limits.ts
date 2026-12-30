@@ -5,7 +5,7 @@ export const LIMITS = {
   /** 0 turns the hourly per-visitor limit off. */
   searchesPerHourLocal: 0,
   searchCacheHours: 6,
-  anonymousDailySearchCap: 40,
+  anonymousDailySearchCap: 200,
   /** 0 turns the daily cap off. */
   anonymousDailySearchCapLocal: 0,
   paidSearchesPerDay: 200,
