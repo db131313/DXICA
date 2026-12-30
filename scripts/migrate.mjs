@@ -1,6 +1,12 @@
 import { readdir, readFile } from "node:fs/promises";
 import pg from "pg";
 
+// Netlify applies netlify/database/migrations before publish. The build role cannot CREATE in schema public.
+if (process.env.NETLIFY === "true") {
+  console.log("migrate: Netlify applies database migrations");
+  process.exit(0);
+}
+
 const url = process.env.NETLIFY_DB_URL?.trim() || process.env.DATABASE_URL?.trim() || "";
 const dirs = ["migrations", "netlify/database/migrations"];
 const files = [];
