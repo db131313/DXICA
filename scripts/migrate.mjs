@@ -2,7 +2,8 @@ import { readdir, readFile } from "node:fs/promises";
 import pg from "pg";
 
 // Netlify applies netlify/database/migrations before publish. The build role cannot CREATE in schema public.
-if (process.env.NETLIFY === "true") {
+// `netlify deploy` builds on this machine, where NETLIFY may be unset but NETLIFY_DB_URL is present.
+if (process.env.NETLIFY === "true" || process.env.NETLIFY_DB_URL?.trim()) {
   console.log("migrate: Netlify applies database migrations");
   process.exit(0);
 }
