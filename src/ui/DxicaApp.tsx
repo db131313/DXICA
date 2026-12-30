@@ -9,7 +9,6 @@ import { cardsFromBundle, designFromBundle, type Bundle, type EditorCard } from 
 import { D3, ICONS, LIVE, LOOKS, NAMES, layoutCards, type Place } from "./layouts";
 
 type Tile = EditorCard & {
-  el?: HTMLDivElement | null;
   at: Place;
   to: Place | null;
   settled: boolean;
@@ -88,6 +87,7 @@ export function DxicaApp({
   const viewRef = useRef<HTMLElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
   const tilesRef = useRef<Tile[]>([]);
+  const tileElsRef = useRef(new Map<string, HTMLDivElement>());
   const designRef = useRef(design);
   const cam = useRef({ yaw: 0, pitch: -8, vy: 0, vp: 0, t: 0, pos: 0, target: 0 });
   const drag = useRef<{ x: number; y: number; sx: number; sy: number } | null>(null);
@@ -186,7 +186,6 @@ export function DxicaApp({
       const prev = tilesRef.current.find((tile) => tile.id === card.id);
       return {
         ...card,
-        el: prev?.el,
         at: prev?.at ?? { x: 0, y: (typeof window === "undefined" ? 800 : window.innerHeight) * 0.42, w: 40, h: 40, z: -400, rx: 0, ry: 0, o: 0 },
         to: prev?.to ?? null,
         settled: prev?.settled ?? !LIVE.has(design.layout),
@@ -257,7 +256,8 @@ export function DxicaApp({
       let moving = false;
       const k = still ? 1 : 1 - Math.exp(-dt * 7);
       for (const tile of tilesRef.current) {
-        if (tile.hidden || !tile.to || !tile.el) continue;
+        const el = tileElsRef.current.get(tile.id);
+        if (tile.hidden || !tile.to || !el) continue;
         const c = tile.at;
         const jump = Boolean(tile.to.jump && Math.abs(tile.to.z - c.z) > 700);
         for (const p of ["x", "y", "z", "rx", "ry", "w", "h", "o"] as const) {
@@ -272,16 +272,16 @@ export function DxicaApp({
             moving = true;
           }
         }
-        tile.el.style.transform = `translate3d(${c.x - c.w / 2}px,${c.y - c.h / 2}px,${c.z}px) rotateY(${c.ry}deg) rotateX(${c.rx + d.tilt}deg)`;
+        el.style.transform = `translate3d(${c.x - c.w / 2}px,${c.y - c.h / 2}px,${c.z}px) rotateY(${c.ry}deg) rotateX(${c.rx + d.tilt}deg)`;
         if (tile.w !== c.w || tile.h !== c.h) {
-          tile.el.style.width = `${c.w}px`;
-          tile.el.style.height = `${c.h}px`;
+          el.style.width = `${c.w}px`;
+          el.style.height = `${c.h}px`;
           tile.w = c.w;
           tile.h = c.h;
         }
         if (tile.op !== c.o) {
-          tile.el.style.opacity = String(c.o);
-          tile.el.style.visibility = c.o < 0.02 ? "hidden" : "";
+          el.style.opacity = String(c.o);
+          el.style.visibility = c.o < 0.02 ? "hidden" : "";
           tile.op = c.o;
         }
       }
@@ -661,8 +661,12 @@ export function DxicaApp({
                 key={card.id}
                 className={`tile${selected === card.id ? " sel" : ""}`}
                 ref={(el) => {
-                  const tile = tilesRef.current.find((row) => row.id === card.id);
-                  if (tile) tile.el = el;
+                  if (el) {
+                    tileElsRef.current.set(card.id, el);
+                    dirtyRef.current = true;
+                  } else {
+                    tileElsRef.current.delete(card.id);
+                  }
                 }}
                 style={css as React.CSSProperties}
               >

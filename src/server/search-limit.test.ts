@@ -24,6 +24,7 @@ describe("search budget", () => {
     expect(LIMITS.searchCacheHours).toBe(6);
     expect(LIMITS.monthlyBudgetUsd).toBe(50);
     expect(LIMITS.searchesPerHourLocal).toBe(0);
+    expect(LIMITS.anonymousDailySearchCap).toBe(200);
     expect(LIMITS.anonymousDailySearchCapLocal).toBe(0);
   });
 
