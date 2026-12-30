@@ -65,6 +65,7 @@ export function keywordFixtures(query: string, refresh = false): FetchResult {
 }
 
 export function handleFixtures(sourceType: SourceType, handle: string): FetchResult {
+  if (handle === "empty-source") return { items: [] };
   const items: NormalizedItem[] = [];
   for (let i = 1; i <= 8; i += 1) {
     items.push(

@@ -170,14 +170,27 @@ async function upsertSubscription(
 }
 
 export async function downgradeLocal(userId: string) {
-  await setLocalPlan(userId, "free");
-  const db = requireDb();
-  const owned = await db.select().from(pages).where(eq(pages.ownerUserId, userId));
-  const { removeDomain } = await import("./domains");
-  for (const page of owned) {
-    await removeDomain(page.id);
+  if (isProduction() || !allowLocalServices()) {
+    throw new Error("Local billing cannot run in production.");
   }
-  await db.update(pages).set({ hideBadge: false, updatedAt: new Date() }).where(eq(pages.ownerUserId, userId));
+  const db = requireDb();
+  const graceEndsAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
+  const [existing] = await db.select().from(subscriptions).where(eq(subscriptions.userId, userId));
+  if (existing) {
+    await db
+      .update(subscriptions)
+      .set({ status: "canceled", graceEndsAt, updatedAt: new Date() })
+      .where(eq(subscriptions.userId, userId));
+  } else {
+    await db.insert(subscriptions).values({
+      id: newId("sub"),
+      userId,
+      status: "canceled",
+      interval: "month",
+      graceEndsAt,
+      updatedAt: new Date(),
+    });
+  }
 }
 
 export async function expireGracePeriods() {

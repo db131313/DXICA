@@ -269,6 +269,7 @@ export function githubConnector(keys: FetchKeys): Connector {
     },
     estimateCost: () => 0,
     async fetch(source, ctx) {
+      if (keys.allowFixtures && source.handle === "empty-source") return handleFixtures("github", source.handle);
       try {
         const headers = keys.github ? { Authorization: `Bearer ${keys.github}` } : undefined;
         const profile = await fetchJson<{ name?: string; bio?: string; avatar_url?: string; blog?: string }>(

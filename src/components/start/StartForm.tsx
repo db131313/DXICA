@@ -49,6 +49,7 @@ export function StartForm() {
         placeholder="Your name, brand or anything"
         className="w-full border-0 border-b border-[var(--line)] bg-transparent px-1 py-4 text-[22px] outline-none sm:text-4xl"
         autoFocus
+        suppressHydrationWarning
       />
       <div className="mt-6 flex justify-center">
         <button

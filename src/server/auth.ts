@@ -4,6 +4,7 @@ import { nextCookies } from "better-auth/next-js";
 import { requireDb } from "./db/holder";
 import * as schema from "./db/schema";
 import { appUrl, authSecret, env, featureFlags } from "./env";
+import { publicAppOrigin } from "./hosts";
 import { sendEmail } from "./services/email";
 
 function createAuth() {
@@ -26,7 +27,7 @@ function createAuth() {
           },
         }
       : undefined,
-    trustedOrigins: [appUrl()],
+    trustedOrigins: [appUrl(), publicAppOrigin(), "http://localhost:3000", "http://127.0.0.1:3000"],
     advanced: {
       cookiePrefix: "dxica",
       defaultCookieAttributes: {

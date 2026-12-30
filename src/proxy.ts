@@ -1,13 +1,9 @@
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
+import { isAppHost } from "@/server/hosts";
 
 function hostOf(request: NextRequest) {
   return (request.headers.get("host") ?? "").toLowerCase();
-}
-
-function isAppHost(host: string) {
-  const app = (process.env.APP_DOMAIN ?? "localhost:3000").toLowerCase();
-  return host === app || host === "127.0.0.1:3000" || host === "localhost:3000";
 }
 
 const PAGE_ALLOWED = [/^\/api\/reports$/, /^\/api\/uploads\//, /^\/sample\//, /^\/remove$/, /^\/_next\//, /^\/favicon/];
@@ -15,7 +11,6 @@ const PAGE_ALLOWED = [/^\/api\/reports$/, /^\/api\/uploads\//, /^\/sample\//, /^
 export function proxy(request: NextRequest) {
   const host = hostOf(request);
   const path = request.nextUrl.pathname;
-  const responseHeaders = new Headers();
   const csp = [
     "default-src 'self'",
     process.env.NODE_ENV === "production" ? "script-src 'self' 'unsafe-inline'" : "script-src 'self' 'unsafe-inline' 'unsafe-eval'",
@@ -53,7 +48,6 @@ export function proxy(request: NextRequest) {
   const rewritten = NextResponse.rewrite(url);
   rewritten.headers.set("Content-Security-Policy", csp);
   rewritten.headers.set("x-dxica-host", host);
-  void responseHeaders;
   return rewritten;
 }
 

@@ -13,6 +13,7 @@ export function SettingsApp() {
     approveNewItems?: boolean;
     hideFromSearch?: boolean;
     hideBadge?: boolean;
+    graceEndsAt?: string | null;
   } | null>(null);
   const [versions, setVersions] = useState<{ id: string; createdAt: string }[]>([]);
   const [domain, setDomain] = useState("");
@@ -181,7 +182,8 @@ export function SettingsApp() {
       <section className="mt-8">
         <h2>Plan</h2>
         <p className="mt-2">{info.plan === "pro" ? "Pro" : "Free"}</p>
-        {info.plan === "pro" ? (
+        {info.graceEndsAt ? <p className="mt-2">Pro stays until {new Date(info.graceEndsAt).toLocaleDateString()}.</p> : null}
+        {info.plan === "pro" && !info.graceEndsAt ? (
           <button
             className="mt-2 underline"
             onClick={async () => {
