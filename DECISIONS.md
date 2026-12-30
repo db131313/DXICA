@@ -1,0 +1,21 @@
+# Decisions
+
+- The earlier Vite + React prototype on `main` (Firebase auth, image search, dnd-kit) was replaced. The brief asks for Next.js 16 in an empty folder, so the Vite app is not kept beside the new one.
+- Cache Components are off so published pages can use the ISR model in the brief (`generateStaticParams` returns `[]`, `revalidate = 3600`).
+- With no `DATABASE_URL`, PGlite lives in `./.data/pg`. The app applies schema SQL at startup.
+- Anonymous drafts use a signed, host-only `dxica_draft` cookie.
+- The first keyword search runs in-process so sample results can appear within 5 seconds. Later refreshes use the same pipeline, and Inngest owns the 15-minute schedule.
+- Without API keys, connectors return labelled sample data. Keyword fixtures include a same-name stranger so personal-page scoring can be checked locally.
+- Local billing switches the plan immediately. Local domains use simulated DNS records and move from Waiting for DNS to Verifying to Live when checked.
+- Custom CSS is Pro. Locally, Upgrade is offered when that control is used.
+- Published pages render with the same React components as the editor. The renderer is a client component so selection works in the editor.
+- Demo account: `demo@dxica.local` / `demo-dxica`, page at `demo.localhost:3000`.
+- Admin reports default to `ADMIN_EMAIL=admin@localhost` when unset in development. In development the admin page still requires a matching signed-in email.
+- `PAGES_DOMAIN` locally is `localhost:3000`, so pages are `handle.localhost:3000`.
+- Platform shortcut chips prefill the handle field. They are not a separate required step.
+- Match my photo locally applies a paper palette when color extraction is unavailable.
+- Direct `/sites/*` requests on the app host return 404.
+- The brief’s 5 searches an hour stays in the config. Outside production the cap is higher so local runs and Playwright can finish the acceptance checks.
+- Identity overlap uses “What do you do?” only. The person’s name is not counted again as keyword overlap, so a same-name mention cannot reach a personal page on the name alone.
+- Local downgrade returns the page to the free plan and removes the custom domain immediately, so the free address works again without a 7-day wait. Stripe still uses the 7-day grace period.
+- Sample images are generated drawings, not photographs, so the app can run with no image API.
