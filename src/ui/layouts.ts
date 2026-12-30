@@ -214,6 +214,22 @@ function shrinkTinyGrid(layout: LayoutId, tiles: TileInput[], places: LayoutResu
   return places;
 }
 
+/** Shrink a card so its on-screen box stays within the bitmap at this pixel density. */
+export function fitPlaceToPixels(
+  place: { w: number; h: number },
+  width: number | undefined,
+  height: number | undefined,
+  perspScale: number,
+  dpr: number,
+): { w: number; h: number } {
+  if (!width || !height || !place.w || !place.h) return { w: place.w, h: place.h };
+  const density = Math.max(dpr, 1);
+  const scale = Math.max(perspScale, 1);
+  const fit = Math.min(1, width / density / (place.w * scale), height / density / (place.h * scale));
+  if (fit >= 0.999) return { w: place.w, h: place.h };
+  return { w: place.w * fit, h: place.h * fit };
+}
+
 export function layoutCards(
   layout: LayoutId,
   tiles: TileInput[],
