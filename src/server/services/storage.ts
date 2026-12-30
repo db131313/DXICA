@@ -1,27 +1,44 @@
-import { eq } from "drizzle-orm";
-import { put } from "@vercel/blob";
-import { requireDb } from "../db/holder";
-import { uploads } from "../db/schema";
-import { env } from "../env";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import path from "node:path";
+import { getStore } from "@netlify/blobs";
+import { dataDir } from "../env";
 import { newId } from "../ids";
+
+function blobsReady(): boolean {
+  return Boolean(process.env.NETLIFY_BLOBS_CONTEXT || process.env.NETLIFY === "true");
+}
+
+function store() {
+  return getStore("dxica-images");
+}
 
 export async function storeBytes(bytes: Buffer, contentType: string, ext: string): Promise<string> {
   const name = `${newId("file")}.${ext}`;
-  if (env().BLOB_READ_WRITE_TOKEN) {
-    const blob = await put(name, bytes, { access: "public", contentType, token: env().BLOB_READ_WRITE_TOKEN });
-    return blob.url;
+  if (blobsReady()) {
+    await store().set(name, bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer, { metadata: { contentType } });
+    return `/api/uploads/${name}`;
   }
-  await requireDb().insert(uploads).values({
-    name,
-    contentType,
-    bytes: bytes.toString("base64"),
-    createdAt: new Date(),
-  });
+  const dir = path.join(dataDir(), "uploads");
+  await mkdir(dir, { recursive: true });
+  await writeFile(path.join(dir, name), bytes);
+  await writeFile(path.join(dir, `${name}.type`), contentType);
   return `/api/uploads/${name}`;
 }
 
 export async function readStoredUpload(name: string): Promise<{ bytes: Buffer; contentType: string } | null> {
-  const [row] = await requireDb().select().from(uploads).where(eq(uploads.name, name));
-  if (!row) return null;
-  return { bytes: Buffer.from(row.bytes, "base64"), contentType: row.contentType };
+  if (!/^[a-z0-9_.-]+$/i.test(name)) return null;
+  if (blobsReady()) {
+    const result = await store().getWithMetadata(name, { type: "arrayBuffer" });
+    if (!result) return null;
+    const contentType = typeof result.metadata?.contentType === "string" ? result.metadata.contentType : "application/octet-stream";
+    return { bytes: Buffer.from(result.data), contentType };
+  }
+  try {
+    const dir = path.join(dataDir(), "uploads");
+    const bytes = await readFile(path.join(dir, name));
+    const contentType = (await readFile(path.join(dir, `${name}.type`), "utf8").catch(() => "application/octet-stream")).trim();
+    return { bytes, contentType };
+  } catch {
+    return null;
+  }
 }

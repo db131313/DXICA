@@ -47,7 +47,7 @@ export async function GET() {
   if (!user) return NextResponse.json({ error: "Sign in." }, { status: 401 });
   const db = requireDb();
   const [page] = await db.select().from(pages).where(eq(pages.ownerUserId, user.userId));
-  if (!page) return NextResponse.json({ domain: null });
+  if (!page) return NextResponse.json({ domain: null, plan: "free", handle: null });
   const [row] = await db.select().from(domains).where(eq(domains.pageId, page.id));
   const { subscriptions } = await import("@/server/db/schema");
   const [sub] = await db.select().from(subscriptions).where(eq(subscriptions.userId, user.userId));

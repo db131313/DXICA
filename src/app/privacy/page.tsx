@@ -1,8 +1,12 @@
+import Link from "next/link";
+
 export default function PrivacyPage() {
   return (
-    <main className="mx-auto max-w-lg px-6 py-16 text-sm leading-6">
-      <h1 className="text-2xl">Privacy</h1>
-      <p className="mt-4">DXICA stores the keywords you search, the page you style, and the account you create at publish. Session cookies stay on the app host. Published pages use a separate host.</p>
+    <main className="legal">
+      <h1>Privacy</h1>
+      <p>A search before signup is stored against a signed cookie so a reload can bring the draft back. Unclaimed drafts are deleted after 7 days.</p>
+      <p>An account stores your email, pages, and billing status. We do not sell this data. Reports can include the page address and the reason you send.</p>
+      <p><Link href="/">Back</Link></p>
     </main>
   );
 }

@@ -1,25 +1,32 @@
+import { eq } from "drizzle-orm";
+import { revalidatePath } from "next/cache";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { boot } from "@/server/boot";
-import { getPageBundle, updatePageDesign } from "@/server/dal/pages";
+import { getOwnedItem, getOwnedPage, getPageBundle, updatePageDesign } from "@/server/dal/pages";
+import { requireDb } from "@/server/db/holder";
+import { items, pages } from "@/server/db/schema";
 import { getOwner } from "@/server/owner";
-import { sanitizeCustomCss } from "@/styles/sanitize";
-import { sanitizeDesign } from "@/styles/css-safe";
-import { safeImageSrc } from "@/lib/safe-url";
-import { LAYOUTS } from "@/styles/types";
-import { THEMES } from "@/styles/themes";
+import { sanitizeDesign } from "@/styles/registry";
 
 const patchSchema = z.object({
-  keywords: z.string().max(120).optional(),
-  whatYouDo: z.string().max(200).optional(),
+  design: z.unknown().optional(),
   layout: z.string().optional(),
-  themeId: z.string().optional(),
-  design: z.record(z.string(), z.unknown()).optional(),
-  profile: z.record(z.string(), z.unknown()).optional(),
-  approveNewItems: z.boolean().optional(),
-  hideFromSearch: z.boolean().optional(),
-  hideBadge: z.boolean().optional(),
-  customCss: z.string().max(20000).optional(),
+  pageTitle: z.string().max(120).optional(),
+  styleTouched: z.boolean().optional(),
+  cardOrder: z.array(z.string()).max(400).optional(),
+  cards: z
+    .array(
+      z.object({
+        id: z.string(),
+        hidden: z.boolean().optional(),
+        sortOrder: z.number().optional(),
+        overrides: z.record(z.string(), z.unknown()).optional(),
+        styleOverrides: z.record(z.string(), z.unknown()).optional(),
+      }),
+    )
+    .max(400)
+    .optional(),
 });
 
 export async function GET(_request: Request, context: { params: Promise<{ id: string }> }) {
@@ -37,32 +44,45 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
   const owner = await getOwner();
   if (!owner) return NextResponse.json({ error: "No draft." }, { status: 401 });
   const { id } = await context.params;
+  const page = await getOwnedPage(id, owner);
+  if (!page) return NextResponse.json({ error: "Page not found." }, { status: 404 });
   const parsed = patchSchema.safeParse(await request.json());
   if (!parsed.success) return NextResponse.json({ error: "Check the fields and try again." }, { status: 400 });
-  const patch = { ...parsed.data } as Record<string, unknown>;
-  if (typeof parsed.data.customCss === "string") {
-    patch.customCss = sanitizeCustomCss(parsed.data.customCss);
-  }
-  if (parsed.data.design) {
-    patch.design = sanitizeDesign(parsed.data.design);
-  }
-  if (typeof parsed.data.layout === "string" && !LAYOUTS.includes(parsed.data.layout as (typeof LAYOUTS)[number])) {
-    return NextResponse.json({ error: "Choose a layout from the list." }, { status: 400 });
-  }
-  if (typeof parsed.data.themeId === "string") {
-    const known = THEMES.some((theme) => theme.id === parsed.data.themeId) || /^shuffle-\d+$/.test(parsed.data.themeId);
-    if (!known) return NextResponse.json({ error: "Choose a theme from the list." }, { status: 400 });
-  }
-  if (parsed.data.profile) {
-    const profile = { ...parsed.data.profile };
-    if (typeof profile.avatarUrl === "string") {
-      const avatar = safeImageSrc(profile.avatarUrl);
-      if (!avatar) return NextResponse.json({ error: "Use an image URL or an uploaded image." }, { status: 400 });
-      profile.avatarUrl = avatar;
+  const design = parsed.data.design !== undefined ? sanitizeDesign(parsed.data.design) : undefined;
+  await updatePageDesign(id, owner, {
+    ...(design ? { design: design as unknown as Record<string, unknown>, layout: design.layout } : {}),
+    ...(parsed.data.pageTitle !== undefined ? { pageTitle: parsed.data.pageTitle } : {}),
+    ...(parsed.data.styleTouched !== undefined ? { styleTouched: parsed.data.styleTouched } : {}),
+    ...(parsed.data.cardOrder ? { cardOrder: parsed.data.cardOrder } : {}),
+  });
+  if (parsed.data.cards) {
+    const db = requireDb();
+    for (const card of parsed.data.cards) {
+      const owned = await getOwnedItem(id, card.id, owner);
+      if (!owned) continue;
+      await db
+        .update(items)
+        .set({
+          ...(card.hidden !== undefined ? { hidden: card.hidden } : {}),
+          ...(card.sortOrder !== undefined ? { sortOrder: card.sortOrder } : {}),
+          ...(card.overrides ? { overrides: card.overrides } : {}),
+          ...(card.styleOverrides ? { styleOverrides: card.styleOverrides } : {}),
+          updatedAt: new Date(),
+        })
+        .where(eq(items.id, card.id));
     }
-    patch.profile = profile;
   }
-  const page = await updatePageDesign(id, owner, patch);
+  if (page.handle) revalidatePath(`/${page.handle}`);
+  return NextResponse.json(await getPageBundle(id, owner));
+}
+
+export async function DELETE(_request: Request, context: { params: Promise<{ id: string }> }) {
+  await boot();
+  const owner = await getOwner();
+  if (!owner) return NextResponse.json({ error: "No draft." }, { status: 401 });
+  const { id } = await context.params;
+  const page = await getOwnedPage(id, owner);
   if (!page) return NextResponse.json({ error: "Page not found." }, { status: 404 });
-  return NextResponse.json({ page });
+  await requireDb().delete(pages).where(eq(pages.id, id));
+  return NextResponse.json({ ok: true });
 }

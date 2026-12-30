@@ -2,11 +2,11 @@ import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 import { isAppHost } from "@/server/hosts";
 
+const APP_PREFIXES = ["/api/", "/settings", "/sign-in", "/admin", "/terms", "/privacy", "/remove", "/_next/"];
+
 function hostOf(request: NextRequest) {
   return (request.headers.get("host") ?? "").toLowerCase();
 }
-
-const PAGE_ALLOWED = [/^\/api\/reports$/, /^\/api\/uploads\//, /^\/sample\//, /^\/remove$/, /^\/_next\//, /^\/favicon/];
 
 export function proxy(request: NextRequest) {
   const host = hostOf(request);
@@ -18,37 +18,29 @@ export function proxy(request: NextRequest) {
     "font-src 'self' https://fonts.gstatic.com",
     "img-src 'self' data: blob: https:",
     "connect-src 'self'",
-    "frame-src https://www.youtube.com https://player.vimeo.com",
     "base-uri 'self'",
     "form-action 'self'",
+    "frame-ancestors 'none'",
   ].join("; ");
 
-  if (isAppHost(host)) {
-    if (path.startsWith("/sites/")) {
-      return new NextResponse("Not found", { status: 404 });
-    }
-    const response = NextResponse.next();
+  const apply = (response: NextResponse) => {
     response.headers.set("Content-Security-Policy", csp);
     response.headers.set("X-Content-Type-Options", "nosniff");
+    response.headers.set("Referrer-Policy", "strict-origin-when-cross-origin");
     return response;
-  }
+  };
 
-  if (PAGE_ALLOWED.some((rule) => rule.test(path))) {
-    const response = NextResponse.next();
-    response.headers.set("Content-Security-Policy", csp);
-    return response;
-  }
+  if (isAppHost(host)) return apply(NextResponse.next());
 
-  if (path.startsWith("/api/") || path.startsWith("/p/") || path.startsWith("/settings") || path.startsWith("/sign-") || path.startsWith("/admin")) {
+  if (APP_PREFIXES.some((prefix) => path === prefix.slice(0, -1) || path.startsWith(prefix))) {
     return new NextResponse("Not found", { status: 404 });
   }
-
+  if (path.startsWith("/api/reports") || path.startsWith("/api/uploads/") || path === "/remove") {
+    return apply(NextResponse.next());
+  }
   const url = request.nextUrl.clone();
   url.pathname = `/sites/${host.split(":")[0]}`;
-  const rewritten = NextResponse.rewrite(url);
-  rewritten.headers.set("Content-Security-Policy", csp);
-  rewritten.headers.set("x-dxica-host", host);
-  return rewritten;
+  return apply(NextResponse.rewrite(url));
 }
 
 export const config = {

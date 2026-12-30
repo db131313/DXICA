@@ -1,0 +1,47 @@
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+
+process.env.DXICA_DATA_DIR = mkdtempSync(path.join(tmpdir(), "dxica-refresh-"));
+
+describe("refresh keeps user work", () => {
+  beforeAll(async () => {
+    const { boot } = await import("./boot");
+    await boot();
+  });
+  afterAll(async () => {
+    const { resetDbForTests } = await import("./db");
+    await resetDbForTests();
+  });
+
+  it("does not bring a hidden card back or drop an edit", async () => {
+    const { requireDb } = await import("./db/holder");
+    const { items, pages, user } = await import("./db/schema");
+    const { saveFoundCards } = await import("./persist");
+    const db = requireDb();
+    const now = new Date();
+    await db.insert(user).values({ id: "owner", name: "O", email: "o@example.com", emailVerified: true, createdAt: now, updatedAt: now });
+    await db.insert(pages).values({ id: "page-1", ownerUserId: "owner", keywords: "ocean", query: "ocean", status: "published", plan: "pro", createdAt: now, updatedAt: now });
+    await saveFoundCards("page-1", [{ sourceType: "wikimedia", externalId: "a", kind: "image", url: "https://example.com/a", title: "A", by: "Wiki", img: "https://example.com/a.jpg", thumb: "", ar: 1 }], "refresh");
+    const [row] = await db.select().from(items);
+    await db.update(items).set({ hidden: true, overrides: { title: "Kept" } }).where((await import("drizzle-orm")).eq(items.id, row!.id));
+    await saveFoundCards("page-1", [{ sourceType: "wikimedia", externalId: "a", kind: "image", url: "https://example.com/a", title: "New title", by: "Wiki", img: "https://example.com/a.jpg", thumb: "", ar: 1 }], "refresh");
+    const [after] = await db.select().from(items);
+    expect(after?.hidden).toBe(true);
+    expect((after?.overrides as { title?: string }).title).toBe("Kept");
+  });
+
+  it("does not schedule a free published page", async () => {
+    const { requireDb } = await import("./db/holder");
+    const { pages, user } = await import("./db/schema");
+    const { listDuePages, refreshPublishedPage } = await import("./jobs");
+    const db = requireDb();
+    const now = new Date();
+    await db.insert(user).values({ id: "free-owner", name: "F", email: "f@example.com", emailVerified: true, createdAt: now, updatedAt: now });
+    await db.insert(pages).values({ id: "page-free", ownerUserId: "free-owner", keywords: "ocean", query: "ocean", status: "published", plan: "free", createdAt: now, updatedAt: now });
+    const due = await listDuePages();
+    expect(due.some((page) => page.id === "page-free")).toBe(false);
+    expect(await refreshPublishedPage("page-free")).toEqual({ skipped: true });
+  });
+});
