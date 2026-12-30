@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 import { isAppHost } from "@/server/hosts";
 
-const APP_PREFIXES = ["/api/", "/settings", "/sign-in", "/admin", "/terms", "/privacy", "/remove", "/_next/"];
+const APP_PREFIXES = ["/api/", "/edit/", "/settings", "/sign-in", "/admin", "/terms", "/privacy", "/remove", "/_next/"];
 
 function hostOf(request: NextRequest) {
   return (request.headers.get("host") ?? "").toLowerCase();

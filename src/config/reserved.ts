@@ -15,6 +15,7 @@ export const RESERVED_HANDLES = new Set([
   "signin",
   "signup",
   "editor",
+  "edit",
   "sites",
   "static",
   "assets",

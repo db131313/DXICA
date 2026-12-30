@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { BGS, CARD_KEYS, MORE_FONTS, TEXT_KEYS, TONES, cardCss, defaultDesign, fontStack, sanitizeDesign, type LayoutId, type PageDesign } from "@/styles/registry";
 import { HANDLE_PLATFORMS } from "@/search/query";
@@ -42,13 +43,21 @@ function val(card: EditorCard, key: "title" | "by" | "url" | "img") {
   return typeof edited === "string" ? edited : card[key];
 }
 
-export function DxicaApp({ published }: { published?: Bundle & { appUrl?: string; showBadge?: boolean; report?: boolean } }) {
-  const [query, setQuery] = useState(published?.page.query || published?.page.keywords || "");
-  const [on, setOn] = useState(Boolean(published));
-  const [design, setDesign] = useState<PageDesign>(() => (published ? designFromBundle(published, defaultDesign()) : defaultDesign()));
-  const [cards, setCards] = useState<EditorCard[]>(() => (published ? cardsFromBundle(published) : []));
-  const [pageId, setPageId] = useState(published?.page.id ?? "");
-  const [status, setStatus] = useState(published ? "" : "");
+export function DxicaApp({
+  published,
+  initial,
+}: {
+  published?: Bundle & { appUrl?: string; showBadge?: boolean; report?: boolean };
+  initial?: Bundle;
+}) {
+  const router = useRouter();
+  const saved = published ?? initial;
+  const [query, setQuery] = useState(saved?.page.query || saved?.page.keywords || "");
+  const [on, setOn] = useState(Boolean(saved));
+  const [design, setDesign] = useState<PageDesign>(() => (saved ? designFromBundle(saved, defaultDesign()) : defaultDesign()));
+  const [cards, setCards] = useState<EditorCard[]>(() => (saved ? cardsFromBundle(saved) : []));
+  const [pageId, setPageId] = useState(saved?.page.id ?? "");
+  const [status, setStatus] = useState(initial?.page.searchMessage ?? "");
   const [styling, setStyling] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [selected, setSelected] = useState<string | null>(null);
@@ -62,14 +71,18 @@ export function DxicaApp({ published }: { published?: Bundle & { appUrl?: string
   const [rights, setRights] = useState(false);
   const [error, setError] = useState("");
   const [platform, setPlatform] = useState<string | undefined>();
-  const [touched, setTouched] = useState(published?.page.styleTouched ?? false);
-  const [plan, setPlan] = useState(published?.page.plan ?? "free");
-  const [lastRefresh, setLastRefresh] = useState(published?.page.lastRefreshAt ?? null);
+  const [touched, setTouched] = useState(saved?.page.styleTouched ?? false);
+  const [plan, setPlan] = useState(saved?.page.plan ?? "free");
+  const [lastRefresh, setLastRefresh] = useState(saved?.page.lastRefreshAt ?? null);
   const [, setHistory] = useState<{ design: PageDesign; cards: EditorCard[] }[]>([]);
   const [, setFuture] = useState<{ design: PageDesign; cards: EditorCard[] }[]>([]);
-  const [searching, setSearching] = useState(false);
-  const [sources, setSources] = useState<{ id: string; input: string; sourceType: string }[]>([]);
+  const [searching, setSearching] = useState(initial?.page.searchStatus === "running");
+  const [sources, setSources] = useState<{ id: string; input: string; sourceType: string }[]>(initial?.sources ?? []);
+  const [continueDraft, setContinueDraft] = useState<{ id: string; query: string } | null>(null);
+  const [pollGen, setPollGen] = useState(0);
   const dirtyRef = useRef(true);
+  const searchSeq = useRef(0);
+  const cardsRef = useRef(cards);
   const undoRef = useRef<() => void>(() => undefined);
   const redoRef = useRef<() => void>(() => undefined);
   const viewRef = useRef<HTMLElement>(null);
@@ -87,6 +100,9 @@ export function DxicaApp({ published }: { published?: Bundle & { appUrl?: string
   useEffect(() => {
     pageIdRef.current = pageId;
   }, [pageId]);
+  useEffect(() => {
+    cardsRef.current = cards;
+  }, [cards]);
 
   const visible = cards.filter((card) => !card.hidden);
   const selectedCard = cards.find((card) => card.id === selected) ?? null;
@@ -120,25 +136,21 @@ export function DxicaApp({ published }: { published?: Bundle & { appUrl?: string
   }, [published]);
 
   useEffect(() => {
-    if (published) return;
+    if (published || initial) return;
+    let cancelled = false;
     void fetch("/api/draft")
       .then((res) => res.json())
       .then((data: { draft: Bundle | null }) => {
-        if (!data.draft?.page) return;
-        setPageId(data.draft.page.id);
-        setQuery(data.draft.page.query || data.draft.page.keywords);
-        setDesign(designFromBundle(data.draft, defaultDesign()));
-        setCards(cardsFromBundle(data.draft));
-        setTouched(data.draft.page.styleTouched);
-        setPlan(data.draft.page.plan);
-        setLastRefresh(data.draft.page.lastRefreshAt);
-        if (data.draft.items.length || data.draft.page.query) setOn(true);
-        setStatus(data.draft.page.searchMessage);
-        setSearching(data.draft.page.searchStatus === "running");
-        setSources(data.draft.sources ?? []);
+        if (cancelled || !data.draft?.page) return;
+        const last = data.draft.page.query || data.draft.page.keywords;
+        if (!last && !data.draft.items.length) return;
+        setContinueDraft({ id: data.draft.page.id, query: last || "saved page" });
       })
       .catch(() => undefined);
-  }, [published]);
+    return () => {
+      cancelled = true;
+    };
+  }, [published, initial]);
 
   useEffect(() => {
     const names = new Set<string>();
@@ -288,10 +300,13 @@ export function DxicaApp({ published }: { published?: Bundle & { appUrl?: string
 
   useEffect(() => {
     if (!pageId || published || !searching) return;
+    const seq = searchSeq.current;
+    const watched = pageId;
     const timer = setInterval(() => {
-      void fetch(`/api/pages/${pageId}`)
+      void fetch(`/api/pages/${watched}`)
         .then((res) => res.json())
         .then((bundle: Bundle) => {
+          if (seq !== searchSeq.current || watched !== pageIdRef.current) return;
           if (!bundle.items) return;
           setCards((prev) => {
             const edits = new Map(prev.map((card) => [card.id, card]));
@@ -313,7 +328,7 @@ export function DxicaApp({ published }: { published?: Bundle & { appUrl?: string
         .catch(() => undefined);
     }, 400);
     return () => clearInterval(timer);
-  }, [pageId, searching, published]);
+  }, [pageId, searching, published, pollGen]);
 
   useEffect(() => {
     if (!pageId || published || searching) return;
@@ -346,6 +361,8 @@ export function DxicaApp({ published }: { published?: Bundle & { appUrl?: string
   async function search(nextQuery = query, nextPlatform = platform) {
     const q = nextQuery.trim();
     if (!q) return;
+    const seq = ++searchSeq.current;
+    setPollGen(seq);
     setOn(true);
     setStyling(false);
     setSelected(null);
@@ -359,12 +376,35 @@ export function DxicaApp({ published }: { published?: Bundle & { appUrl?: string
       body: JSON.stringify({ q, platform: nextPlatform, pageId: pageId || undefined }),
     });
     const data = (await res.json()) as { pageId?: string; error?: string };
+    if (seq !== searchSeq.current) return;
     if (!res.ok) {
       setStatus(data.error ?? "Search failed.");
       setSearching(false);
       return;
     }
-    setPageId(data.pageId ?? "");
+    const nextId = data.pageId ?? "";
+    setPageId(nextId);
+    if (nextId && typeof window !== "undefined" && window.location.pathname !== `/edit/${nextId}`) {
+      router.push(`/edit/${nextId}`);
+    }
+  }
+
+  async function goHome() {
+    searchSeq.current += 1;
+    if (pageIdRef.current && !published) {
+      await persist(designRef.current, cardsRef.current, touched);
+    }
+    setQuery("");
+    setCards([]);
+    setSelected(null);
+    setPageId("");
+    setPlatform(undefined);
+    setOn(false);
+    setSearching(false);
+    setStatus("");
+    setStyling(false);
+    setMenuOpen(false);
+    router.push("/");
   }
 
   function applyDesign(patch: Partial<PageDesign>, mark = true) {
@@ -512,7 +552,12 @@ export function DxicaApp({ published }: { published?: Bundle & { appUrl?: string
 
   return (
     <>
-      {!published && <div id="mark">DXICA</div>}
+      {!published && !on && <div id="mark">DXICA</div>}
+      {!published && on && (
+        <button id="mark" type="button" onClick={() => void goHome()}>
+          DXICA
+        </button>
+      )}
       {!published && (
         <div id="search">
           <form
@@ -521,10 +566,23 @@ export function DxicaApp({ published }: { published?: Bundle & { appUrl?: string
               void search();
             }}
           >
-            <input id="q" autoComplete="off" autoFocus aria-label="Search" placeholder="Anything or @handle" value={query} onChange={(event) => setQuery(event.target.value)} />
+            <input
+              id="q"
+              autoComplete="off"
+              autoFocus
+              aria-label="Search"
+              placeholder="Anything or @handle"
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+            />
             <button id="go" type="submit">Generate</button>
           </form>
           {!on && <p id="hint">Turn any search into a page you can style.</p>}
+          {!on && continueDraft && (
+            <Link id="continue" href={`/edit/${continueDraft.id}`}>
+              Continue: {continueDraft.query}
+            </Link>
+          )}
           {bareHandle && on && (
             <div className="platforms">
               {HANDLE_PLATFORMS.map((item) => (
