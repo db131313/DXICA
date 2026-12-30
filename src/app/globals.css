@@ -74,13 +74,11 @@ input[type=color]{width:44px;height:26px;padding:0;border:0;border-radius:8px;ba
 .tones button{aspect-ratio:1;border-radius:10px;overflow:hidden;background:#999 center/cover}.tones button[aria-pressed=true],.sw button[aria-pressed=true]{box-shadow:0 0 0 2px var(--paper),0 0 0 4px var(--ink)}
 .sw{display:flex;gap:8px;flex-wrap:wrap}.sw button{width:26px;height:26px;border-radius:50%;box-shadow:inset 0 0 0 1px var(--line)}
 .acts{display:flex;gap:6px;margin-top:12px}.acts>*{flex:1;height:36px;border-radius:12px;background:var(--soft);font-weight:500;display:grid;place-items:center;text-decoration:none;color:inherit}
-#sheet{left:50%;top:50%;width:min(380px,calc(100vw - 32px));margin:0;translate:-50% -50%;padding:24px}
-#sheet h2{margin:0 0 6px;font-size:22px;line-height:1.15;letter-spacing:-.02em}#sheet p{margin:0 0 16px;color:var(--mute)}
 @media(max-width:760px){
- body.on #mark{top:70px;left:12px}
- #status{top:70px;left:72px}#top{top:62px;right:8px}
+ body.on #mark{top:68px;left:12px}
+ #status{top:70px;left:72px}#top{top:64px;right:8px}
  body.on #search{width:min(440px,calc(100vw - 24px))}
- .panel:not(#sheet){left:8px!important;right:8px;top:auto!important;bottom:8px;width:auto;max-height:50vh}
+ .panel{left:8px!important;right:8px;top:auto!important;bottom:8px;width:auto;max-height:50vh}
 }
 @media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
 
@@ -93,16 +91,16 @@ html.js .plain-grid{display:none}
 .platforms{display:flex;gap:6px;justify-content:center;flex-wrap:wrap;margin-top:12px}
 .platforms button{height:32px;padding:0 10px;border-radius:16px;background:var(--paper);box-shadow:0 0 0 1px var(--line);color:var(--mute)}
 .more{margin:8px 0;color:var(--mute)}
-html.preview-chrome{--preview-shift:56px}
+html.preview-chrome{--preview-shift:0px}
 html.preview-chrome body.on #search{top:calc(14px + var(--preview-shift))}
 html.preview-chrome body.on #mark{top:calc(22px + var(--preview-shift))}
 html.preview-chrome #status{top:calc(26px + var(--preview-shift))}
 html.preview-chrome #top{top:calc(14px + var(--preview-shift))}
-html.preview-chrome .panel:not(#sheet){top:calc(76px + var(--preview-shift))}
+html.preview-chrome .panel{top:calc(76px + var(--preview-shift))}
 @media(max-width:760px){
- html.preview-chrome body.on #mark{top:calc(70px + var(--preview-shift))}
+ html.preview-chrome body.on #mark{top:calc(68px + var(--preview-shift))}
  html.preview-chrome #status{top:calc(70px + var(--preview-shift))}
- html.preview-chrome #top{top:calc(62px + var(--preview-shift))}
+ html.preview-chrome #top{top:calc(64px + var(--preview-shift))}
 }
 .undo{display:flex;gap:6px;margin-bottom:10px}
 .undo button{flex:1;height:30px;border-radius:9px;background:var(--soft)}

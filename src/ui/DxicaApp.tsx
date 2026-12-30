@@ -3,10 +3,15 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { BGS, CARD_KEYS, MORE_FONTS, TEXT_KEYS, TONES, cardCss, defaultDesign, fontStack, sanitizeDesign, type LayoutId, type PageDesign } from "@/styles/registry";
+import { BGS, BG_FX, CARD_KEYS, MORE_FONTS, TEXT_KEYS, TONES, cardCss, defaultDesign, fontStack, sanitizeDesign, type LayoutId, type PageDesign } from "@/styles/registry";
 import { HANDLE_PLATFORMS } from "@/search/query";
 import { cardsFromBundle, designFromBundle, type Bundle, type EditorCard } from "./cards";
+import { Backdrop, FX_NAMES } from "./Backdrop";
 import { D3, ICONS, LIVE, LOOKS, NAMES, layoutCards, type Place } from "./layouts";
+import { MORE_LOOKS, SPIN, stageTransform } from "./layouts-more";
+import { Logo } from "./Logo";
+import { Sheet } from "./Sheet";
+import { newCam, useGrab } from "./useGrab";
 
 type Tile = EditorCard & {
   at: Place;
@@ -16,6 +21,13 @@ type Tile = EditorCard & {
   h: number;
   op: number;
 };
+
+type Section = null | "layout" | "background" | "style";
+type SheetName = "publish" | "upgrade" | "billing" | "link" | "image";
+const ALL_LOOKS = [...LOOKS.map(([id, look]) => [id, { ...look, fx: "", hue: 265 }] as const), ...MORE_LOOKS];
+const BACK_ICON = "M2 3h20v18H2zM4 5v9l5-5 5 5 3-3 3 3V5zM15 7h2v2h-2z";
+
+const roll = (n: number) => Math.floor(Math.random() * n);
 
 const INK: [string, string][] = [
   ["#e9484a", "#fff"],
@@ -57,13 +69,19 @@ export function DxicaApp({
   const [cards, setCards] = useState<EditorCard[]>(() => (saved ? cardsFromBundle(saved) : []));
   const [pageId, setPageId] = useState(saved?.page.id ?? "");
   const [status, setStatus] = useState(initial?.page.searchMessage ?? "");
-  const [styling, setStyling] = useState(false);
-  const [menuOpen, setMenuOpen] = useState(false);
+  // The dock works like radio buttons: one value, so two sections can never be open together.
+  const [section, setSection] = useState<Section>(null);
+  const styling = section === "style";
   const [selected, setSelected] = useState<string | null>(null);
   const [scope, setScope] = useState<"one" | "all">("one");
   const [tab, setTab] = useState("Card");
   const [more, setMore] = useState(false);
-  const [sheet, setSheet] = useState<null | "publish" | "upgrade" | "billing">(null);
+  const [sheet, setSheet] = useState<SheetName | null>(null);
+  const [lastSheet, setLastSheet] = useState<SheetName | null>(null); // Keeps the words in place while the modal leaves.
+  const [interval, setBillInterval] = useState<"month" | "year">("month");
+  const [busy, setBusy] = useState(false);
+  const [newUrl, setNewUrl] = useState("");
+  const [newTitle, setNewTitle] = useState("");
   const [handle, setHandle] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -89,11 +107,12 @@ export function DxicaApp({
   const tilesRef = useRef<Tile[]>([]);
   const tileElsRef = useRef(new Map<string, HTMLDivElement>());
   const designRef = useRef(design);
-  const cam = useRef({ yaw: 0, pitch: -8, vy: 0, vp: 0, t: 0, pos: 0, target: 0 });
-  const drag = useRef<{ x: number; y: number; sx: number; sy: number } | null>(null);
-  const moved = useRef(false);
+  const cam = useRef(newCam(design.layout));
+  const settle = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const pull = useRef({ x: 0, y: 0 });
   const lookIndex = useRef(0);
   const pageIdRef = useRef(pageId);
+  useGrab(viewRef, cam, design.layout, D3.has(design.layout));
   useEffect(() => {
     designRef.current = design;
   }, [design]);
@@ -114,7 +133,7 @@ export function DxicaApp({
     setFuture([]);
   };
 
-  const persist = useCallback(async (nextDesign: PageDesign, nextCards: EditorCard[], styleTouched: boolean) => {
+  const persist = useCallback(async (nextDesign: PageDesign, nextCards: EditorCard[], styleTouched: boolean, designOnly = false) => {
     if (!pageIdRef.current || published) return;
     await fetch(`/api/pages/${pageIdRef.current}`, {
       method: "PATCH",
@@ -123,14 +142,18 @@ export function DxicaApp({
         design: nextDesign,
         pageTitle: nextDesign.layout ? undefined : undefined,
         styleTouched,
-        cardOrder: nextCards.map((card) => card.id),
-        cards: nextCards.map((card, index) => ({
-          id: card.id,
-          hidden: card.hidden,
-          sortOrder: index,
-          overrides: card.edit,
-          styleOverrides: card.over,
-        })),
+        ...(designOnly
+          ? {}
+          : {
+              cardOrder: nextCards.map((card) => card.id),
+              cards: nextCards.map((card, index) => ({
+                id: card.id,
+                hidden: card.hidden,
+                sortOrder: index,
+                overrides: card.edit,
+                styleOverrides: card.over,
+              })),
+            }),
       }),
     });
   }, [published]);
@@ -176,7 +199,10 @@ export function DxicaApp({
     document.body.classList.toggle("d3", D3.has(design.layout));
     document.body.classList.toggle("styling", styling);
     document.body.dataset.hover = design.hover;
-    const bg = design.bgImage ? `url("${design.bgImage}") center/cover` : design.bgPattern === "dots" ? `${design.bg} radial-gradient(#ffffff22 1px, transparent 1px) 0 0/18px 18px` : design.bg;
+    const bg = design.bgImage ? `url("${design.bgImage}") center/cover` : design.bgPattern === "dots" ? `radial-gradient(#8886 1px, transparent 1.5px) 0 0/18px 18px, ${design.bg}`
+      : design.bgPattern === "grid" ? `linear-gradient(#8883 1px, transparent 1px) 0 0/32px 32px, linear-gradient(90deg, #8883 1px, transparent 1px) 0 0/32px 32px, ${design.bg}`
+      : design.bgPattern === "diagonal" ? `repeating-linear-gradient(45deg, #8882 0 1px, transparent 1px 12px), ${design.bg}`
+      : design.bg;
     document.body.style.setProperty("--bg", bg);
     document.body.style.background = bg;
   }, [on, design, styling]);
@@ -188,7 +214,7 @@ export function DxicaApp({
         ...card,
         at: prev?.at ?? { x: 0, y: (typeof window === "undefined" ? 800 : window.innerHeight) * 0.42, w: 40, h: 40, z: -400, rx: 0, ry: 0, o: 0 },
         to: prev?.to ?? null,
-        settled: prev?.settled ?? !LIVE.has(design.layout),
+        settled: prev?.settled ?? false,
         w: prev?.w ?? 0,
         h: prev?.h ?? 0,
         op: prev?.op ?? 0,
@@ -196,6 +222,8 @@ export function DxicaApp({
     });
     tilesRef.current = tiles;
     dirtyRef.current = true;
+    const timer = setTimeout(() => tilesRef.current.forEach((tile) => (tile.settled = true)), 1100);
+    return () => clearTimeout(timer);
   }, [cards, design.layout]);
 
   useEffect(() => {
@@ -221,20 +249,34 @@ export function DxicaApp({
       const stage = stageRef.current;
       if (!view || !stage || !tiles.length) return;
       if (d3) {
-        if (!drag.current && !still && !selected) {
+        if (!cam.current.held && !still && !selected) {
           cam.current.t += dt * d.speed;
           cam.current.yaw += dt * 9 * d.speed;
         }
-        cam.current.yaw += cam.current.vy;
-        cam.current.pitch = Math.max(-50, Math.min(50, cam.current.pitch + cam.current.vp));
-        cam.current.vy *= 0.94;
-        cam.current.vp *= 0.9;
-        if (d.layout === "deck" && !drag.current) cam.current.target = Math.round(cam.current.target);
-        cam.current.pos += (cam.current.target - cam.current.pos) * (still ? 1 : 0.1);
+        const c = cam.current;
+        if (!c.held) {
+          if (SPIN.has(d.layout)) {
+            c.yaw += c.vy;
+            c.pitch = Math.max(-70, Math.min(70, c.pitch + c.vp));
+          } else c.target += c.vy;
+          c.vy *= 0.95;
+          c.vp *= 0.92;
+          if (d.layout === "deck" && Math.abs(c.vy) < 0.02) c.target = Math.round(c.target);
+        }
+        c.lift = Math.max(-H * 0.7, Math.min(H * 0.7, c.lift));
+        c.pos += (c.target - c.pos) * (still ? 1 : 0.12);
+        // Magnet follows the pointer. Until there is one, the pull wanders.
+        if (d.layout === "magnet" && !c.mx && !c.my) {
+          pull.current.x += (Math.sin(c.t * 0.6) * W * 0.3 - pull.current.x) * 0.08;
+          pull.current.y += (Math.cos(c.t * 0.45) * H * 0.22 - pull.current.y) * 0.08;
+        } else {
+          pull.current.x += (c.mx - pull.current.x) * 0.1;
+          pull.current.y += (c.my - pull.current.y) * 0.1;
+        }
       }
       if (dirtyRef.current || LIVE.has(d.layout) || tiles.some((tile) => !tile.to)) {
         const goal = layoutCards(d.layout, tiles.map((tile) => ({ ar: Number(tile.edit.shape) || Math.max(0.5, Math.min(2.4, tile.ar)), img: val(tile, "img") })), {
-          W, H, size: d.size, gap: d.gap, t: cam.current.t, pos: cam.current.pos,
+          W, H, size: d.size, gap: d.gap, t: cam.current.t, pos: cam.current.pos, yaw: cam.current.yaw, pitch: cam.current.pitch, mx: pull.current.x, my: pull.current.y,
         });
         tiles.forEach((tile, i) => {
           tile.to = goal[i] ?? null;
@@ -243,14 +285,7 @@ export function DxicaApp({
         if (LIVE.has(d.layout)) dirtyRef.current = true;
       }
       if (d3) {
-        const push = tiles[0]?.to?.push || 0;
-        const hx = d.layout === "helix" ? Math.sin(cam.current.t * 0.25) * H * 0.35 : 0;
-        stage.style.transform =
-          d.layout === "swell"
-            ? `rotateX(${38 + cam.current.pitch * 0.4}deg) rotateZ(${-14 + Math.sin(cam.current.t * 0.12) * 6}deg)`
-            : LIVE.has(d.layout)
-              ? `rotateY(${d.layout === "tunnel" ? Math.sin(cam.current.t * 0.3) * 5 : 0}deg)`
-              : `translateY(${hx}px) translateZ(${-push}px) rotateX(${cam.current.pitch}deg) rotateY(${cam.current.yaw}deg)`;
+        stage.style.transform = stageTransform(d.layout, cam.current, H, tiles[0]?.to?.push || 0);
       } else if (stage.style.transform) stage.style.transform = "";
       if (!dirtyRef.current) return;
       let moving = false;
@@ -260,19 +295,25 @@ export function DxicaApp({
         if (tile.hidden || !tile.to || !el) continue;
         const c = tile.at;
         const jump = Boolean(tile.to.jump && Math.abs(tile.to.z - c.z) > 700);
-        for (const p of ["x", "y", "z", "rx", "ry", "w", "h", "o"] as const) {
-          let delta = tile.to[p] - c[p];
-          if (p === "ry" && Math.abs(delta) > 180) {
-            c.ry += Math.round(delta / 360) * 360;
-            delta = tile.to[p] - c[p];
+        for (const p of ["x", "y", "z", "rx", "ry", "rz", "w", "h", "o"] as const) {
+          const goal = tile.to[p] ?? 0;
+          let from = c[p] ?? 0;
+          let delta = goal - from;
+          if ((p === "ry" || p === "rx" || p === "rz") && Math.abs(delta) > 180) {
+            from += Math.round(delta / 360) * 360;
+            delta = goal - from;
           }
-          if (jump || Math.abs(delta) < 0.02) c[p] = tile.to[p];
+          if (jump || Math.abs(delta) < 0.02) c[p] = goal;
           else {
-            c[p] += delta * (LIVE.has(d.layout) && tile.settled ? 1 : k);
+            c[p] = from + delta * (LIVE.has(d.layout) && tile.settled ? 1 : k);
             moving = true;
           }
         }
-        el.style.transform = `translate3d(${c.x - c.w / 2}px,${c.y - c.h / 2}px,${c.z}px) rotateY(${c.ry}deg) rotateX(${c.rx + d.tilt}deg)`;
+        el.style.transform = `translate3d(${c.x - c.w / 2}px,${c.y - c.h / 2}px,${c.z}px) rotateY(${c.ry}deg) rotateX(${c.rx + d.tilt}deg) rotateZ(${c.rz ?? 0}deg)`;
+        const two = tile.to.two ? "1" : "";
+        if (el.dataset.two !== two) el.dataset.two = two;
+        const off = c.o < 0.35 ? "1" : "";
+        if (el.dataset.off !== off) el.dataset.off = off;
         if (tile.w !== c.w || tile.h !== c.h) {
           el.style.width = `${c.w}px`;
           el.style.height = `${c.h}px`;
@@ -331,8 +372,9 @@ export function DxicaApp({
   }, [pageId, searching, published, pollGen]);
 
   useEffect(() => {
-    if (!pageId || published || searching) return;
-    const timer = setTimeout(() => void persist(design, cards, touched), 400);
+    if (!pageId || published) return;
+    // Search can keep running after the first cards appear. Save the design then, and leave card order to the search until it finishes.
+    const timer = setTimeout(() => void persist(design, cards, touched, searching), 400);
     return () => clearTimeout(timer);
   }, [design, cards, touched, pageId, persist, published, searching]);
 
@@ -348,10 +390,9 @@ export function DxicaApp({
         redoRef.current();
       }
       if (event.key === "Escape") {
-        setMenuOpen(false);
-        setSheet(null);
+        if (document.querySelector("dialog[open]")) return; // The modal closes itself first.
         setSelected(null);
-        setStyling(false);
+        setSection(null);
       }
     };
     window.addEventListener("keydown", onKey);
@@ -364,9 +405,8 @@ export function DxicaApp({
     const seq = ++searchSeq.current;
     setPollGen(seq);
     setOn(true);
-    setStyling(false);
+    setSection(null);
     setSelected(null);
-    setMenuOpen(false);
     setStatus("Searching");
     setSearching(true);
     setCards([]);
@@ -402,8 +442,7 @@ export function DxicaApp({
     setOn(false);
     setSearching(false);
     setStatus("");
-    setStyling(false);
-    setMenuOpen(false);
+    setSection(null);
     router.push("/");
   }
 
@@ -445,28 +484,43 @@ export function DxicaApp({
     }
   }
 
-  function chooseLayout(layout: LayoutId) {
-    if (!touched) {
-      const look = LOOKS.find((row) => row[0] === layout)?.[1];
-      if (look) setDesign((prev) => sanitizeDesign({ ...prev, layout, gap: look.gap, r: look.r, shadow: look.shadow, size: look.size, bw: look.bw }));
-      else setDesign((prev) => ({ ...prev, layout }));
-    } else setDesign((prev) => ({ ...prev, layout }));
-    cam.current = { yaw: 0, pitch: layout === "orbit" ? -12 : -8, vy: 0, vp: 0, t: 0, pos: 0, target: 0 };
-    setTimeout(() => {
-      tilesRef.current.forEach((tile) => {
-        tile.settled = true;
-      });
-    }, 900);
+  function openSection(next: Section) {
+    setSection((open) => (open === next ? null : next));
     setSelected(null);
+    if (next === "style") setTab("Card");
+  }
+  function openSheet(next: SheetName) {
+    setError("");
+    setBusy(false);
+    setSection(null);
+    setSelected(null);
+    setLastSheet(next);
+    setSheet(next);
+  }
+
+  /** Cards glide to a new layout. After that, moving layouts are followed exactly. */
+  function enterLayout(layout: LayoutId) {
+    const { mx, my } = cam.current;
+    cam.current = { ...newCam(layout), mx, my };
+    tilesRef.current.forEach((tile) => (tile.settled = false));
+    clearTimeout(settle.current);
+    settle.current = setTimeout(() => tilesRef.current.forEach((tile) => (tile.settled = true)), 1100);
+    setSelected(null);
+  }
+  function chooseLayout(layout: LayoutId) {
+    pushHistory();
+    const look = ALL_LOOKS.find((row) => row[0] === layout)?.[1];
+    setDesign((prev) => sanitizeDesign(look && !touched ? { ...prev, layout, gap: look.gap, r: look.r, shadow: look.shadow, size: look.size, bw: look.bw } : { ...prev, layout }));
+    enterLayout(layout);
   }
 
   function shuffle() {
     pushHistory();
     setTouched(true);
-    lookIndex.current = (lookIndex.current + 1 + Math.floor(Math.random() * (LOOKS.length - 1))) % LOOKS.length;
-    const [layout, look] = LOOKS[lookIndex.current]!;
-    setDesign((prev) => sanitizeDesign({ ...prev, layout, gap: look.gap, r: look.r, tone: look.tone, shadow: look.shadow, bg: BGS[look.bg], bw: look.bw, size: look.size }));
-    chooseLayout(layout);
+    lookIndex.current = (lookIndex.current + 1 + roll(ALL_LOOKS.length - 1)) % ALL_LOOKS.length;
+    const [layout, look] = ALL_LOOKS[lookIndex.current]!;
+    setDesign((prev) => sanitizeDesign({ ...prev, layout, gap: look.gap, r: look.r, tone: look.tone, shadow: look.shadow, bg: BGS[look.bg], bw: look.bw, size: look.size, bgFx: look.fx, bgHue: look.hue, bgImage: "" }));
+    enterLayout(layout);
   }
 
   function undo() {
@@ -503,6 +557,15 @@ export function DxicaApp({
 
   async function publish() {
     setError("");
+    setBusy(true);
+    try {
+      await publishNow();
+    } catch {
+      setError("That did not go through. Try again.");
+    }
+    setBusy(false);
+  }
+  async function publishNow() {
     const sign = await fetch("/api/auth/sign-up/email", {
       method: "POST",
       headers: { "content-type": "application/json" },
@@ -519,6 +582,7 @@ export function DxicaApp({
         return;
       }
     }
+    await persist(designRef.current, cardsRef.current, touched);
     const res = await fetch(`/api/pages/${pageId}/publish`, {
       method: "POST",
       headers: { "content-type": "application/json" },
@@ -540,7 +604,7 @@ export function DxicaApp({
     });
     const data = (await res.json()) as { url?: string; error?: string };
     if (res.status === 401) {
-      setSheet("publish");
+      openSheet("publish");
       setError("Publish the page first, then upgrade.");
       return;
     }
@@ -552,10 +616,16 @@ export function DxicaApp({
 
   return (
     <>
-      {!published && !on && <div id="mark">DXICA</div>}
+      {on ? <Backdrop fx={design.bgImage ? "" : design.bgFx} hue={design.bgHue} /> : <Backdrop fx="aurora" hue={265} />}
+      {!published && !on && (
+        <header id="hero">
+          <Logo />
+          <h1>Search anything. Make it your page.</h1>
+        </header>
+      )}
       {!published && on && (
-        <button id="mark" type="button" onClick={() => void goHome()}>
-          DXICA
+        <button id="mark" type="button" aria-label="DXICA home" onClick={() => void goHome()}>
+          <Logo />
         </button>
       )}
       {!published && (
@@ -577,7 +647,6 @@ export function DxicaApp({
             />
             <button id="go" type="submit">Generate</button>
           </form>
-          {!on && <p id="hint">Turn any search into a page you can style.</p>}
           {!on && continueDraft && (
             <Link id="continue" href={`/edit/${continueDraft.id}`}>
               Continue: {continueDraft.query}
@@ -608,10 +677,10 @@ export function DxicaApp({
       )}
       {on && !published && (
         <div id="top">
-          <button className="pill" id="auto" type="button" onClick={() => setSheet(plan === "pro" ? "billing" : "upgrade")}>
+          <button className="pill" id="auto" type="button" onClick={() => openSheet(plan === "pro" ? "billing" : "upgrade")}>
             {autoLabel}
           </button>
-          <button className="pill dark" id="pub" type="button" onClick={() => setSheet("publish")}>
+          <button className="pill dark" id="pub" type="button" onClick={() => openSheet("publish")}>
             Publish
           </button>
         </div>
@@ -619,33 +688,10 @@ export function DxicaApp({
       <main
         id="view"
         ref={viewRef}
-        onPointerDown={(event) => {
-          moved.current = false;
-          drag.current = { x: event.clientX, y: event.clientY, sx: event.clientX, sy: event.clientY };
-        }}
-        onPointerMove={(event) => {
-          if (!drag.current) return;
-          const dx = event.clientX - drag.current.x;
-          const dy = event.clientY - drag.current.y;
-          if (Math.hypot(event.clientX - drag.current.sx, event.clientY - drag.current.sy) > 6) moved.current = true;
-          if (moved.current && D3.has(design.layout)) {
-            cam.current.vy = dx * 0.12;
-            cam.current.vp = -dy * 0.06;
-            cam.current.target -= dx * 0.012;
-            if (design.layout === "tunnel") cam.current.target += dy * 0.02;
-            if (design.layout === "swell") cam.current.t -= dx * 0.006;
-          }
-          drag.current.x = event.clientX;
-          drag.current.y = event.clientY;
-        }}
-        onPointerUp={() => {
-          drag.current = null;
-        }}
         onClick={(event) => {
-          if (!(event.target as HTMLElement).closest(".front") && !moved.current) {
-            setSelected(null);
-            setMenuOpen(false);
-          }
+          if ((event.target as HTMLElement).closest(".front")) return;
+          setSelected(null);
+          setSection((open) => (open === "style" ? open : null));
         }}
       >
         <div id="stage" ref={stageRef}>
@@ -672,6 +718,7 @@ export function DxicaApp({
               >
                 <a
                   className="front"
+                  draggable={false}
                   href={href}
                   target="_blank"
                   rel="noopener noreferrer"
@@ -681,10 +728,6 @@ export function DxicaApp({
                   data-tp={String(v.tp ?? design.tp)}
                   aria-label={`${val(card, "title")}, opens ${hostOf(href)}`}
                   onClick={(event) => {
-                    if (moved.current) {
-                      event.preventDefault();
-                      return;
-                    }
                     if (styling && !published) {
                       event.preventDefault();
                       setSelected(card.id);
@@ -727,21 +770,43 @@ export function DxicaApp({
       </main>
       {on && !published && (
         <nav id="dock" aria-label="Page tools">
-          <button id="layBtn" type="button" aria-haspopup="menu" aria-expanded={menuOpen} onClick={() => { setMenuOpen((open) => !open); setSelected(null); }}>
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d={ICONS[design.layout]} /></svg>
-            Layout
-          </button>
-          <button id="styleBtn" type="button" aria-pressed={styling} onClick={() => { setStyling((value) => !value); setMenuOpen(false); setSelected(null); setTab("Card"); }}>
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d={STYLE_ICON} /></svg>
-            Style
-          </button>
+          {([["layout", "Layout", ICONS[design.layout]], ["background", "Backdrop", BACK_ICON], ["style", "Style", STYLE_ICON]] as const).map(([id, name, icon]) => (
+            <button key={id} id={`${id}Btn`} type="button" aria-expanded={section === id} onClick={() => openSection(id)}>
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d={icon} fillRule="evenodd" /></svg>
+              {name}
+            </button>
+          ))}
           <button type="button" onClick={shuffle}>
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d={SHUFFLE_ICON} /></svg>
             Shuffle
           </button>
         </nav>
       )}
-      {menuOpen && (
+      {section === "background" && !published && (
+        <div id="backs" role="dialog" aria-label="Backdrop">
+          <h3>Moving</h3>
+          <div className="fxs">
+            {BG_FX.map((fx) => (
+              <button key={fx} type="button" aria-pressed={design.bgFx === fx} onClick={() => applyDesign({ bgFx: fx, bgImage: "" })}>
+                <Backdrop fx={fx} hue={design.bgHue} preview />
+                <span>{FX_NAMES[fx]}</span>
+              </button>
+            ))}
+          </div>
+          {design.bgFx ? (
+            <div className="row"><span>Color</span><input className="hue" type="range" aria-label="Backdrop color" min={0} max={360} value={design.bgHue} onChange={(event) => applyDesign({ bgHue: Number(event.target.value) })} /></div>
+          ) : null}
+          <h3>Still</h3>
+          <div className="sw">
+            {BGS.map((bg, index) => (
+              <button key={bg} type="button" aria-label={`Background ${index + 1}`} aria-pressed={!design.bgFx && design.bg === bg} style={{ background: bg }} onClick={() => applyDesign({ bg, bgImage: "", bgFx: "" })} />
+            ))}
+          </div>
+          <Seg label="Pattern" value={design.bgPattern || ""} options={[["", "None"], ["dots", "Dots"], ["grid", "Grid"], ["diagonal", "Lines"]]} onChange={(value) => applyDesign({ bgPattern: value, bgFx: "" })} />
+          <label className="field">Image link<input value={design.bgImage} placeholder="https://" onChange={(event) => applyDesign({ bgImage: event.target.value })} /></label>
+        </div>
+      )}
+      {section === "layout" && !published && (
         <div id="menu" role="menu" aria-label="Layouts">
           <h3>Flat</h3>
           <div>
@@ -871,19 +936,9 @@ export function DxicaApp({
               <Range label="Card size" value={design.size} min={110} max={420} onChange={(value) => applyDesign({ size: value })} />
               <Range label="Gap" value={design.gap} min={0} max={48} onChange={(value) => applyDesign({ gap: value })} />
               {D3.has(design.layout) && <Range label="Speed" value={design.speed} min={0} max={4} step={0.1} onChange={(value) => applyDesign({ speed: value })} />}
-              <div className="row">
-                <span>Background</span>
-                <div className="sw">
-                  {BGS.map((bg, index) => (
-                    <button key={bg} type="button" aria-label={`Background ${index + 1}`} aria-pressed={design.bg === bg} style={{ background: bg }} onClick={() => applyDesign({ bg, bgImage: "" })} />
-                  ))}
-                </div>
-              </div>
-              <label className="field">Background image URL<input aria-label="Background image" value={design.bgImage} onChange={(event) => applyDesign({ bgImage: event.target.value })} /></label>
-              <Seg label="Pattern" value={design.bgPattern || ""} options={[["", "None"], ["dots", "Dots"], ["grid", "Grid"], ["diagonal", "Lines"]]} onChange={(value) => applyDesign({ bgPattern: value })} />
               <label className="field">Page title<input aria-label="Page title" defaultValue={query} onBlur={(event) => void fetch(`/api/pages/${pageId}`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ pageTitle: event.target.value }) })} /></label>
-              <button className="wide" type="button" onClick={() => void addCard("link")}>Add a link card</button>
-              <button className="wide" type="button" onClick={() => void addCard("image")}>Add an image card</button>
+              <button className="wide" type="button" onClick={() => openSheet("link")}>Add a link card</button>
+              <button className="wide" type="button" onClick={() => openSheet("image")}>Add an image card</button>
               <div>
                 <p className="more">Sources</p>
                 {sources.length ? sources.map((source) => <p key={source.id}>{source.input || source.sourceType}</p>) : <p>{query}</p>}
@@ -898,36 +953,55 @@ export function DxicaApp({
           )}
         </div>
       )}
-      {sheet && (
-        <div id="sheet" className="panel" role="dialog" aria-modal="true">
-          {sheet === "upgrade" && (
+      {!published && (
+        <Sheet open={sheet !== null} label={lastSheet ? SHEET_LABEL[lastSheet] : "DXICA"} onClose={() => setSheet(null)}>
+          {lastSheet === "upgrade" && (
             <>
-              <h2>Keep this page up to date</h2>
-              <p>Right now this page is a snapshot. Self-updating pages find new posts every day and add them in your style, on your own domain.</p>
-              <button className="pill dark" type="button" onClick={() => void upgrade("month")}>Upgrade for $12 a month</button>
-              <button className="wide" type="button" onClick={() => void upgrade("year")}>Upgrade for $120 a year</button>
+              <h2>A page that updates itself</h2>
+              <div className="seg">
+                {([["month", "Monthly"], ["year", "Yearly, save $24"]] as const).map(([id, name]) => (
+                  <button key={id} type="button" aria-pressed={interval === id} onClick={() => setBillInterval(id)}>{name}</button>
+                ))}
+              </div>
+              <div className="price"><b>{interval === "month" ? "$12" : "$120"}</b><span>{interval === "month" ? "a month" : "a year"}</span></div>
+              <ul>
+                <li>New results arrive by themselves</li>
+                <li>Your own domain</li>
+                <li>No DXICA badge</li>
+              </ul>
+              {error && <p className="err" role="alert">{error}</p>}
+              <button className="cta" type="button" disabled={busy} onClick={() => { setBusy(true); void upgrade(interval).finally(() => setBusy(false)); }}>Upgrade</button>
             </>
           )}
-          {sheet === "billing" && (
+          {lastSheet === "billing" && (
             <>
               <h2>Self-updating is on</h2>
-              <p>New results arrive in your style. Open settings to manage the plan or your domain.</p>
-              <Link className="pill dark" href="/settings">Open settings</Link>
+              <p>New results arrive in your style. Manage your plan and domain in settings.</p>
+              <Link className="cta" href="/settings">Open settings</Link>
             </>
           )}
-          {sheet === "publish" && (
-            <>
-              <h2>Publish this page</h2>
-              <p>Create an account to put it online. Everything you styled comes with you.</p>
-              <label className="field">Email<input value={email} onChange={(event) => setEmail(event.target.value)} /></label>
-              <label className="field">Password<input type="password" value={password} onChange={(event) => setPassword(event.target.value)} /></label>
-              <label className="field">Page name<input value={handle} onChange={(event) => setHandle(event.target.value.toLowerCase())} /></label>
-              <label className="field"><input type="checkbox" checked={rights} onChange={(event) => setRights(event.target.checked)} /> I have the right to publish this page</label>
-              {error && <p>{error}</p>}
-              <button className="pill dark" type="button" onClick={() => void publish()}>Publish</button>
-            </>
+          {lastSheet === "publish" && (
+            <form onSubmit={(event) => { event.preventDefault(); void publish(); }}>
+              <h2>Put it online</h2>
+              <p>Free. Your styling comes with you.</p>
+              <label className="field">Page name<span className="addr">{window.location.host}/<input required autoComplete="off" autoCapitalize="none" value={handle} onChange={(event) => setHandle(event.target.value.toLowerCase())} /></span></label>
+              <label className="field">Email<input required type="email" autoComplete="email" value={email} onChange={(event) => setEmail(event.target.value)} /></label>
+              <label className="field">Password<input required type="password" minLength={8} autoComplete="current-password" value={password} onChange={(event) => setPassword(event.target.value)} /></label>
+              <label className="check"><input type="checkbox" checked={rights} onChange={(event) => setRights(event.target.checked)} /> I have the right to publish this page</label>
+              {error && <p className="err" role="alert">{error}</p>}
+              <button className="cta" type="submit" disabled={busy || !rights}>{busy ? "Publishing" : "Publish"}</button>
+            </form>
           )}
-        </div>
+          {(lastSheet === "link" || lastSheet === "image") && (
+            <form onSubmit={(event) => { event.preventDefault(); void addCard(lastSheet); }}>
+              <h2>{lastSheet === "link" ? "Add a link" : "Add an image"}</h2>
+              <label className="field">{lastSheet === "link" ? "Link" : "Image link"}<input required type="url" pattern="https?://.+" placeholder="https://" value={newUrl} onChange={(event) => setNewUrl(event.target.value)} /></label>
+              <label className="field">Title<input value={newTitle} onChange={(event) => setNewTitle(event.target.value)} /></label>
+              {error && <p className="err" role="alert">{error}</p>}
+              <button className="cta" type="submit" disabled={busy}>Add card</button>
+            </form>
+          )}
+        </Sheet>
       )}
       {published?.showBadge && <a className="made" href={published.appUrl ?? "/"}>Made with DXICA</a>}
       {published?.report && <a className="report" href={`/remove?page=${encodeURIComponent(published.page.handle ?? "")}`}>Report</a>}
@@ -961,20 +1035,30 @@ export function DxicaApp({
     if (data.url) editCard(id, "img", data.url);
   }
   async function addCard(kind: "link" | "image") {
-    const url = window.prompt(kind === "link" ? "Link URL" : "Image URL");
-    if (!url || !/^https?:\/\//.test(url)) return;
-    const title = window.prompt("Title") || url;
-    if (!pageIdRef.current) return;
+    const url = newUrl.trim();
+    const title = newTitle.trim() || url;
+    if (!pageIdRef.current || !/^https?:\/\//.test(url)) return;
+    setBusy(true);
     pushHistory();
     const res = await fetch(`/api/pages/${pageIdRef.current}/items`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ url, title, img: kind === "image" ? url : "" }),
     });
-    const bundle = (await res.json()) as Bundle;
-    if (bundle.items) setCards(cardsFromBundle(bundle));
+    setBusy(false);
+    const bundle = (await res.json().catch(() => ({}))) as Bundle;
+    if (!res.ok || !bundle.items) {
+      setError("Could not add that card. Check the link.");
+      return;
+    }
+    setCards(cardsFromBundle(bundle));
+    setNewUrl("");
+    setNewTitle("");
+    setSheet(null);
   }
 }
+
+const SHEET_LABEL: Record<SheetName, string> = { publish: "Publish", upgrade: "Upgrade", billing: "Self-updating", link: "Add a link", image: "Add an image" };
 
 function Range({ label, value, min, max, step = 1, onChange }: { label: string; value: number; min: number; max: number; step?: number; onChange: (value: number) => void }) {
   return (

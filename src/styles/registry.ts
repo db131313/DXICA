@@ -1,4 +1,4 @@
-export const LAYOUTS = ["rows", "grid", "columns", "bento", "orbit", "drum", "helix", "swell", "tunnel", "deck"] as const;
+export const LAYOUTS = ["rows", "grid", "columns", "bento", "orbit", "drum", "helix", "swell", "tunnel", "deck", "galaxy", "vortex", "ribbon", "knot", "cube", "gyro", "bloom", "dome", "cascade", "magnet"] as const;
 export type LayoutId = (typeof LAYOUTS)[number];
 
 export const TONES = {
@@ -20,7 +20,15 @@ export const BGS = [
   "#141414",
   "radial-gradient(circle at 50% 45%,#2b3350,#07080d 70%)",
   "linear-gradient(160deg,#ffb48f,#e65f8e 50%,#5b3fb8)",
+  "linear-gradient(180deg,#0b1026,#2a3a7a 55%,#f08a5d)",
+  "radial-gradient(circle at 20% 15%,#ff6b4a,#0000 45%),radial-gradient(circle at 85% 80%,#ffb84a,#0000 40%),#4a0f2e",
+  "radial-gradient(circle at 80% 10%,#1fd1c1,#0000 45%),radial-gradient(circle at 10% 90%,#2b5bff,#0000 50%),#041a2b",
+  "linear-gradient(135deg,#d8ff3e,#5cf2a0)",
+  "conic-gradient(from 210deg at 50% 60%,#e9eef5,#8d99ae,#f7f9fc,#5f6b80,#d5dce8,#e9eef5)",
 ];
+
+/** Moving backgrounds, drawn in CSS by Backdrop. An empty string means a still background. */
+export const BG_FX = ["", "aurora", "lava", "silk", "stars", "horizon", "beam", "dots", "rain"] as const;
 
 export const BASE_FONTS = {
   Sans: '"Schibsted Grotesk",sans-serif',
@@ -50,6 +58,8 @@ export type PageDesign = {
   bg: string;
   bgImage: string;
   bgPattern: string;
+  bgFx: string;
+  bgHue: number;
   hover: string;
   speed: number;
   cap: "never" | "hover" | "always";
@@ -87,6 +97,8 @@ export function defaultDesign(): PageDesign {
     bg: BGS[0]!,
     bgImage: "",
     bgPattern: "",
+    bgFx: "",
+    bgHue: 265,
     hover: "zoom",
     speed: 1,
     cap: "never",
@@ -124,6 +136,8 @@ export function sanitizeDesign(input: unknown): PageDesign {
     const value = raw[key];
     if (typeof value === "number" && Number.isFinite(value)) (next[key] as number) = Math.min(max, Math.max(min, value));
   };
+  num("bgHue", 0, 360);
+  if (typeof raw.bgFx === "string" && (BG_FX as readonly string[]).includes(raw.bgFx)) next.bgFx = raw.bgFx;
   num("size", 110, 420);
   num("gap", 0, 48);
   num("r", 0, 100);

@@ -1,13 +1,14 @@
 import type { LayoutId } from "@/styles/registry";
+import { MORE_ICONS, MORE_IDS, MORE_NAMES, layoutMore } from "./layouts-more";
 
 export type TileInput = { ar: number; img?: string };
-export type Place = { x: number; y: number; w: number; h: number; z: number; rx: number; ry: number; o: number; push?: number; jump?: number; helix?: number };
+export type Place = { x: number; y: number; w: number; h: number; z: number; rx: number; ry: number; rz?: number; o: number; push?: number; jump?: number; helix?: number; two?: number };
 export type LayoutResult = Place[] & { height?: number };
 
-export const D3 = new Set<LayoutId>(["orbit", "drum", "helix", "swell", "tunnel", "deck"]);
-export const LIVE = new Set<LayoutId>(["swell", "tunnel", "deck"]);
+export const D3 = new Set<LayoutId>(["orbit", "drum", "helix", "swell", "tunnel", "deck", ...MORE_IDS]);
+export const LIVE = new Set<LayoutId>(["swell", "tunnel", "deck", ...MORE_IDS.filter((id) => id !== "dome")]);
 export const NAMES: Record<LayoutId, string> = {
-  rows: "Rows", grid: "Grid", columns: "Columns", bento: "Bento", orbit: "Orbit", drum: "Drum", helix: "Helix", swell: "Swell", tunnel: "Tunnel", deck: "Deck",
+  rows: "Rows", grid: "Grid", columns: "Columns", bento: "Bento", orbit: "Orbit", drum: "Drum", helix: "Helix", swell: "Swell", tunnel: "Tunnel", deck: "Deck", ...MORE_NAMES,
 };
 
 const put = (x: number, y: number, w: number, h: number, e: Partial<Place> = {}): Place => ({ x, y, w, h, z: 0, rx: 0, ry: 0, o: 1, ...e });
@@ -20,8 +21,10 @@ const cl = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v));
 export function layoutCards(
   layout: LayoutId,
   tiles: TileInput[],
-  opts: { W: number; H: number; size: number; gap: number; t: number; pos: number },
+  opts: { W: number; H: number; size: number; gap: number; t: number; pos: number; yaw?: number; pitch?: number; mx?: number; my?: number },
 ): LayoutResult {
+  const more = layoutMore(layout, tiles, { yaw: 0, pitch: 0, mx: 0, my: 0, ...opts });
+  if (more) return more;
   const { W, H, size, gap } = opts;
   const inner = Math.min(W - (W < 700 ? 16 : 48), 2000);
   const pad = W < 700 ? 104 : 80;
@@ -214,5 +217,6 @@ export const ICONS: Record<LayoutId, string> = {
   helix: "M3 2h6v4H3zM10 5h6v4h-6zM16 9h5v4h-5zM9 12h6v4H9zM3 15h5v4H3zM9 19h6v4H9z",
   swell: "M1 9l5-3v5l-5 3zM7 6l5 2v5l-5-2zM13 8l5-3v5l-5 3zM19 5l4 1v5l-4-1zM1 16l5-3v5l-5 3zM7 13l5 2v5l-5-2zM13 15l5-3v5l-5 3zM19 12l4 1v5l-4-1z",
   tunnel: "M1 1h22l-5 5H6zM1 2l5 5v10l-5 5zM23 2v20l-5-5V7zM6 18h12l5 5H1zM9 9h6v6H9z",
+  ...MORE_ICONS,
   deck: "M1 7l5 2v6l-5 2zM7 4h10v16H7zM23 7l-5 2v6l5 2z",
 };
