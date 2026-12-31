@@ -38,11 +38,13 @@ export async function saveFoundCards(pageId: string, cards: FoundCard[], mode: "
         .where(eq(items.id, current.id));
       continue;
     }
+    const externalId = card.externalId || newId("ext");
+    const id = newId("item");
     await db.insert(items).values({
-      id: newId("item"),
+      id,
       pageId,
       sourceType: card.sourceType,
-      externalId: card.externalId || newId("ext"),
+      externalId,
       kind: card.kind,
       url: card.url,
       canonicalUrl: card.url,
@@ -60,6 +62,9 @@ export async function saveFoundCards(pageId: string, cards: FoundCard[], mode: "
       createdAt: now,
       updatedAt: now,
     });
+    // The same source can return one page twice in a single batch. Remember the insert so the next copy updates it.
+    const [inserted] = await db.select().from(items).where(eq(items.id, id));
+    if (inserted) byKey.set(key, inserted);
   }
 
   if (mode === "replace") {
