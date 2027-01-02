@@ -36,7 +36,7 @@ export async function serperImages(q: string, key: string, signal: AbortSignal, 
   const data = await serper<{ images?: SerperImage[] }>("images", q, key, signal, large ? { tbs: "isz:l" } : undefined);
   return (data.images ?? []).slice(0, LIMITS.keywordImageFetch).map((row, index) => ({
     sourceType: "serper-images",
-    externalId: row.link ?? row.imageUrl ?? `${q}:${index}`,
+    externalId: row.imageUrl ?? row.link ?? `${q}:${index}`,
     kind: "image" as const,
     url: row.link ?? row.imageUrl ?? "",
     title: row.title ?? q,

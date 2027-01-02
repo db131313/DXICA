@@ -32,6 +32,25 @@ describe("refresh keeps user work", () => {
     expect((after?.overrides as { title?: string }).title).toBe("Kept");
   });
 
+  it("keeps both pictures when one page appears twice in a search", async () => {
+    const { requireDb } = await import("./db/holder");
+    const { items, pages, user } = await import("./db/schema");
+    const { saveFoundCards } = await import("./persist");
+    const db = requireDb();
+    const now = new Date();
+    await db.insert(user).values({ id: "owner-dup", name: "O", email: "dup@example.com", emailVerified: true, createdAt: now, updatedAt: now });
+    await db.insert(pages).values({ id: "page-dup", ownerUserId: "owner-dup", keywords: "cj hendry", query: "cj hendry", status: "draft", plan: "free", createdAt: now, updatedAt: now });
+    const page = "https://example.com/cj-hendry";
+    await saveFoundCards("page-dup", [
+      { sourceType: "serper-images", externalId: "https://img.example/one.jpg", kind: "image", url: page, title: "One", by: "example.com", img: "https://img.example/one.jpg", thumb: "", ar: 1 },
+      { sourceType: "serper-images", externalId: "https://img.example/two.jpg", kind: "image", url: page, title: "Two", by: "example.com", img: "https://img.example/two.jpg", thumb: "", ar: 1 },
+      { sourceType: "serper-images", externalId: "https://img.example/one.jpg", kind: "image", url: page, title: "One again", by: "example.com", img: "https://img.example/one.jpg", thumb: "", ar: 1 },
+    ], "replace");
+    const rows = await db.select().from(items);
+    expect(rows.filter((row) => row.pageId === "page-dup")).toHaveLength(2);
+    expect(rows.find((row) => row.externalId === "https://img.example/one.jpg")?.title).toBe("One again");
+  });
+
   it("does not schedule a free published page", async () => {
     const { requireDb } = await import("./db/holder");
     const { pages, user } = await import("./db/schema");
