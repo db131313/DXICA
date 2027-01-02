@@ -4,10 +4,14 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { BGS, BG_FX, CARD_KEYS, MORE_FONTS, TEXT_KEYS, TONES, cardCss, defaultDesign, fontStack, sanitizeDesign, type LayoutId, type PageDesign } from "@/styles/registry";
+import type { Hero } from "@/styles/hero";
 import { HANDLE_PLATFORMS } from "@/search/query";
 import { EVERY_NAME, EVERY_SHORT, isRefreshEvery, nextUpdateAt, type RefreshEvery } from "@/config/schedule";
 import { cardsFromBundle, designFromBundle, isOn, keepLocal, keepOrder, moveTo, swapCards, type Bundle, type EditorCard } from "./cards";
 import { Backdrop, FX_NAMES } from "./Backdrop";
+import { Range, Seg } from "./controls";
+import { PageHero } from "./PageHero";
+import { HeroPanel } from "./HeroPanel";
 import { CardImage } from "./CardImage";
 import { CardPreview, type PreviewCard } from "./CardPreview";
 import { CardTools } from "./CardTools";
@@ -33,10 +37,12 @@ type Tile = EditorCard & {
   el?: HTMLDivElement;
 };
 
-type Section = null | "layout" | "background" | "style";
+type Section = null | "layout" | "background" | "style" | "hero";
 type SheetName = "publish" | "upgrade" | "billing" | "link" | "image" | "new" | "trash";
 const ALL_LOOKS = [...LOOKS.map(([id, look]) => [id, { ...look, fx: "", hue: 265 }] as const), ...MORE_LOOKS, ...EXTRA_LOOKS];
 const BACK_ICON = "M2 3h20v18H2zM4 5v9l5-5 5 5 3-3 3 3V5zM15 7h2v2h-2z";
+
+const HERO_ICON = "M2 3h20v10H2zM4 5v6h16V5zM6 7h8v2H6zM2 15h6v6H2zM9 15h6v6H9zM16 15h6v6h-6z";
 
 const roll = (n: number) => Math.floor(Math.random() * n);
 
@@ -112,6 +118,7 @@ export function DxicaApp({
   const [wantsPro, setWantsPro] = useState(false);
   const [news, setNews] = useState<{ id: string; query: string; count: number } | null>(null);
   const [toast, setToast] = useState<{ id: string } | null>(null);
+  const [heroField, setHeroField] = useState<{ name: string; at: number } | null>(null);
   const [look, setLook] = useState<{ id: string; from: { x: number; y: number } } | null>(null);
   const [lookOpen, setLookOpen] = useState(false);
   const [frozen, setFrozen] = useState<string[] | null>(null); // Page order of the elements while a card is being dragged.
@@ -141,6 +148,8 @@ export function DxicaApp({
   const orderTouched = useRef(false);
   const beforeMove = useRef<EditorCard[]>([]);
   const lastMove = useRef(0);
+  const heroTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const heroBox = useRef({ space: 0, over: false }); // Room the hero takes above the cards.
   useGrab(viewRef, cam, design.layout, D3.has(design.layout), !published && on);
   useEffect(() => {
     lookRef.current = lookOpen;
@@ -228,6 +237,7 @@ export function DxicaApp({
   useEffect(() => {
     const names = new Set<string>();
     if ((MORE_FONTS as readonly string[]).includes(design.font)) names.add(design.font);
+    if (design.hero.on && (MORE_FONTS as readonly string[]).includes(design.hero.font)) names.add(design.hero.font);
     for (const card of cards) {
       const font = card.over.font;
       if (typeof font === "string" && (MORE_FONTS as readonly string[]).includes(font)) names.add(font);
@@ -242,7 +252,7 @@ export function DxicaApp({
       document.head.appendChild(link);
     }
     link.href = `https://fonts.googleapis.com/css2?${[...names].map((name) => `family=${encodeURIComponent(name)}:wght@400;700`).join("&")}&display=swap`;
-  }, [design.font, cards]);
+  }, [design.font, design.hero.on, design.hero.font, cards]);
 
   useEffect(() => {
     document.body.classList.toggle("on", on);
@@ -297,8 +307,11 @@ export function DxicaApp({
       const d = designRef.current;
       const tiles = tilesRef.current.filter((tile) => !tile.hidden);
       const W = window.innerWidth;
-      const H = window.innerHeight;
       const d3 = D3.has(d.layout);
+      const { space, over } = heroBox.current;
+      const shift = d3 ? Math.min(space, window.innerHeight * 0.55) : 0; // A 3D scene gets the rest of the screen, never less than half.
+      const H = window.innerHeight - (d3 ? shift : space);
+      cam.current.cy = shift / 2;
       const view = viewRef.current;
       const stage = stageRef.current;
       if (!view || !stage || !tiles.length) return;
@@ -330,12 +343,13 @@ export function DxicaApp({
       }
       if (dirtyRef.current || LIVE.has(d.layout) || tiles.some((tile) => !tile.to)) {
         const goal = layoutCards(d.layout, tiles.map((tile) => ({ ar: Number(tile.edit.shape) || Math.max(0.5, Math.min(2.4, tile.ar)), img: val(tile, "img"), tiny: Boolean(tile.tiny) })), {
-          W, H, size: d.size, gap: d.gap, t: cam.current.t, pos: cam.current.pos, yaw: cam.current.yaw, pitch: cam.current.pitch, mx: pull.current.x, my: pull.current.y,
+          W, H, size: d.size, gap: d.gap, t: cam.current.t, pos: cam.current.pos, yaw: cam.current.yaw, pitch: cam.current.pitch, mx: pull.current.x, my: pull.current.y, top: space || over ? Math.max(d.gap, 16) : undefined,
         });
         tiles.forEach((tile, i) => {
           tile.to = goal[i] ?? null;
         });
         view.style.height = d3 ? "" : `${Math.max((goal.height ?? 0) + 110, H)}px`;
+        document.body.style.setProperty("--scene", `${shift}px`);
         if (LIVE.has(d.layout)) dirtyRef.current = true;
       }
       if (d3) {
@@ -531,6 +545,20 @@ export function DxicaApp({
       if (mark) setTouched(true);
       return next;
     });
+  }
+
+  function applyHero(patch: Partial<Hero>) {
+    // Typing a title is one step in Undo, not one for every letter.
+    if (!heroTimer.current) pushHistory();
+    clearTimeout(heroTimer.current);
+    heroTimer.current = setTimeout(() => (heroTimer.current = undefined), 900);
+    setDesign((prev) => sanitizeDesign({ ...prev, hero: { ...prev.hero, ...patch } }));
+  }
+  /** The first visit turns the hero on, so there is something to style straight away. */
+  function openHero() {
+    if (section !== "hero" && !design.hero.on && !design.hero.title) applyHero({ on: true, title: (query.trim().replace(/^@/, "") || "My page").replace(/^./, (letter) => letter.toUpperCase()) });
+    openSection("hero");
+    window.scrollTo({ top: 0, behavior: "smooth" });
   }
 
   function setCardStyle(key: string, value: unknown) {
@@ -826,13 +854,29 @@ export function DxicaApp({
           </button>
         </div>
       )}
+      {on && design.hero.on && (
+        <PageHero
+          hero={design.hero}
+          is3d={D3.has(design.layout)}
+          picture={cards.find((card) => isOn(card) && val(card, "img"))}
+          onEdit={published ? undefined : (field) => {
+            setSelected(null);
+            setSection("hero");
+            setHeroField({ name: field, at: Date.now() });
+          }}
+          onRoom={(space, over) => {
+            heroBox.current = { space, over };
+            dirtyRef.current = true;
+          }}
+        />
+      )}
       <main
         id="view"
         ref={viewRef}
         onClick={(event) => {
           if ((event.target as HTMLElement).closest(".front")) return;
           setSelected(null);
-          setSection((open) => (open === "style" ? open : null));
+          setSection((open) => (open === "style" || open === "hero" ? open : null));
         }}
       >
         <div id="stage" ref={stageRef}>
@@ -953,8 +997,8 @@ export function DxicaApp({
       )}
       {on && !published && (
         <nav id="dock" aria-label="Page tools">
-          {([["layout", "Layout", ICONS[design.layout]], ["background", "Backdrop", BACK_ICON], ["style", "Style", STYLE_ICON]] as const).map(([id, name, icon]) => (
-            <button key={id} id={`${id}Btn`} type="button" aria-expanded={section === id} onClick={() => openSection(id)}>
+          {([["layout", "Layout", ICONS[design.layout]], ["hero", "Hero", HERO_ICON], ["background", "Backdrop", BACK_ICON], ["style", "Style", STYLE_ICON]] as const).map(([id, name, icon]) => (
+            <button key={id} id={`${id}Btn`} type="button" aria-expanded={section === id} onClick={() => (id === "hero" ? openHero() : openSection(id))}>
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d={icon} fillRule="evenodd" /></svg>
               {name}
             </button>
@@ -1010,6 +1054,17 @@ export function DxicaApp({
             ))}
           </div>
         </div>
+      )}
+      {section === "hero" && !published && (
+        <HeroPanel
+          hero={design.hero}
+          pictures={visible.map((card) => val(card, "img")).filter((url, index, all) => url && all.indexOf(url) === index).slice(0, 18)}
+          focus={heroField}
+          onChange={applyHero}
+          onUpload={upload}
+          undo={undo}
+          redo={redo}
+        />
       )}
       {styling && !published && (
         <div id="panel" className="panel" role="dialog" aria-label="Style">
@@ -1289,11 +1344,15 @@ export function DxicaApp({
   }
   async function replaceImage(id: string, file?: File) {
     if (!file) return;
+    const { url } = await upload(file);
+    if (url) editCard(id, "img", url);
+  }
+  async function upload(file: File): Promise<{ url?: string; error?: string }> {
     const form = new FormData();
     form.set("file", file);
-    const res = await fetch("/api/upload", { method: "POST", body: form });
-    const data = (await res.json()) as { url?: string };
-    if (data.url) editCard(id, "img", data.url);
+    const res = await fetch("/api/upload", { method: "POST", body: form }).catch(() => null);
+    const data = (await res?.json().catch(() => null)) as { url?: string; error?: string } | null;
+    return data ?? { error: "That did not upload. Try again." };
   }
   async function addCard(kind: "link" | "image") {
     const url = newUrl.trim();
@@ -1320,28 +1379,6 @@ export function DxicaApp({
 }
 
 const SHEET_LABEL: Record<SheetName, string> = { publish: "Publish", upgrade: "Upgrade", billing: "Self-updating", link: "Add a link", image: "Add an image", new: "New cards", trash: "Deleted cards" };
-
-function Range({ label, value, min, max, step = 1, onChange }: { label: string; value: number; min: number; max: number; step?: number; onChange: (value: number) => void }) {
-  return (
-    <div className="row">
-      <span>{label}</span>
-      <input type="range" aria-label={label} min={min} max={max} step={step} value={value} onChange={(event) => onChange(Number(event.target.value))} />
-    </div>
-  );
-}
-
-function Seg({ label, value, options, onChange }: { label: string; value: string; options: [string, string][]; onChange: (value: string) => void }) {
-  return (
-    <div className="row">
-      <span>{label}</span>
-      <div className="seg">
-        {options.map(([key, name]) => (
-          <button key={key} type="button" aria-pressed={value === key} onClick={() => onChange(key)}>{name}</button>
-        ))}
-      </div>
-    </div>
-  );
-}
 
 const dayOf = (date: Date) => (date.getTime() <= Date.now() && Date.now() - date.getTime() < 3600_000 ? "just now" : date.toLocaleDateString(undefined, { month: "long", day: "numeric" }));
 

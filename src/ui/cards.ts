@@ -1,4 +1,4 @@
-import type { PageDesign } from "@/styles/registry";
+import { sanitizeDesign, type PageDesign } from "@/styles/registry";
 import type { ImageVariant } from "@/search/types";
 
 export type EditorCard = {
@@ -122,7 +122,7 @@ export function keepLocal(fresh: EditorCard, old: EditorCard): EditorCard {
 }
 
 export function designFromBundle(bundle: Bundle, fallback: PageDesign): PageDesign {
-  return { ...fallback, ...(bundle.page.design as Partial<PageDesign>), layout: (bundle.page.layout as PageDesign["layout"]) || fallback.layout };
+  return { ...fallback, ...(bundle.page.design as Partial<PageDesign>), layout: (bundle.page.layout as PageDesign["layout"]) || fallback.layout, hero: sanitizeDesign(bundle.page.design).hero };
 }
 
 /** On the page, as opposed to deleted, waiting for the owner, or without a working picture. */
