@@ -2,8 +2,8 @@ import { useEffect, type RefObject } from "react";
 import type { LayoutId } from "@/styles/registry";
 import { SPIN } from "./layouts-more";
 
-export type Cam = { yaw: number; pitch: number; vy: number; vp: number; t: number; pos: number; target: number; lift: number; mx: number; my: number; held: boolean };
-export const newCam = (layout: LayoutId = "rows"): Cam => ({ yaw: 0, pitch: layout === "orbit" ? -12 : -8, vy: 0, vp: 0, t: 0, pos: 0, target: 0, lift: 0, mx: 0, my: 0, held: false });
+export type Cam = { yaw: number; pitch: number; vy: number; vp: number; t: number; pos: number; target: number; lift: number; /** How far the middle of the scene sits below the middle of the screen. */ cy: number; mx: number; my: number; held: boolean };
+export const newCam = (layout: LayoutId = "rows"): Cam => ({ yaw: 0, pitch: layout === "orbit" ? -12 : -8, vy: 0, vp: 0, t: 0, pos: 0, target: 0, lift: 0, cy: 0, mx: 0, my: 0, held: false });
 
 /** Pixels the pointer may wander and still count as a click. Fingers are less steady than a mouse. */
 const SLOP = { mouse: 5, touch: 10 };
@@ -49,7 +49,7 @@ export function useGrab(view: RefObject<HTMLElement | null>, cam: RefObject<Cam>
     };
     const move = (event: PointerEvent) => {
       cam.current.mx = event.clientX - window.innerWidth / 2;
-      cam.current.my = event.clientY - window.innerHeight / 2;
+      cam.current.my = event.clientY - window.innerHeight / 2 - cam.current.cy;
       if (!grab || event.pointerId !== grab.id) return;
       if (!grab.on) {
         if (Math.hypot(event.clientX - grab.sx, event.clientY - grab.sy) < grab.slop) return;
@@ -92,7 +92,7 @@ export function useGrab(view: RefObject<HTMLElement | null>, cam: RefObject<Cam>
     };
     const key = (event: KeyboardEvent) => {
       const at = document.activeElement;
-      if (!is3d || (at instanceof HTMLElement && at.closest("input,textarea,select,#menu,#backs,#panel,dialog"))) return;
+      if (!is3d || (at instanceof HTMLElement && at.closest("input,textarea,select,#menu,#backs,.panel,dialog"))) return;
       const c = cam.current;
       const x = event.key === "ArrowRight" ? 1 : event.key === "ArrowLeft" ? -1 : 0;
       const y = event.key === "ArrowDown" ? 1 : event.key === "ArrowUp" ? -1 : 0;

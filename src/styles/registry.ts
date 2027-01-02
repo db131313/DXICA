@@ -1,3 +1,5 @@
+import { defaultHero, sanitizeHero, type Hero } from "./hero";
+
 export const LAYOUTS = ["rows", "grid", "columns", "bento", "orbit", "drum", "helix", "swell", "tunnel", "deck", "galaxy", "vortex", "ribbon", "knot", "cube", "gyro", "bloom", "dome", "cascade", "magnet", "magazine", "scatter", "hive", "drift", "gallery", "arc", "stack", "saturn", "heart", "fountain", "domino", "burst"] as const;
 export type LayoutId = (typeof LAYOUTS)[number];
 
@@ -78,6 +80,7 @@ export type PageDesign = {
   mask: string;
   tracking: number;
   leading: number;
+  hero: Hero;
   /** The small icon of the site a card comes from. */
   icon: "on" | "off";
   /** What a click on a card does. */
@@ -121,6 +124,7 @@ export function defaultDesign(): PageDesign {
     mask: "none",
     tracking: 0,
     leading: 1.15,
+    hero: defaultHero(),
     icon: "on",
     open: "link",
   };
@@ -132,6 +136,8 @@ export function fontStack(name: string): string {
   return BASE_FONTS.Sans;
 }
 
+const HERO_LISTS = { fonts: [...Object.keys(BASE_FONTS), ...MORE_FONTS], fx: BG_FX };
+
 export function sanitizeDesign(input: unknown): PageDesign {
   const base = defaultDesign();
   if (!input || typeof input !== "object") return base;
@@ -142,6 +148,7 @@ export function sanitizeDesign(input: unknown): PageDesign {
     const value = raw[key];
     if (typeof value === "number" && Number.isFinite(value)) (next[key] as number) = Math.min(max, Math.max(min, value));
   };
+  next.hero = sanitizeHero(raw.hero, HERO_LISTS);
   num("bgHue", 0, 360);
   if (typeof raw.bgFx === "string" && (BG_FX as readonly string[]).includes(raw.bgFx)) next.bgFx = raw.bgFx;
   num("size", 110, 420);
