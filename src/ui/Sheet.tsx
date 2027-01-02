@@ -3,7 +3,7 @@
 import { useEffect, useRef, type ReactNode } from "react";
 
 /** One modal for the whole app. The native dialog handles focus, Escape and stacking. CSS handles the motion, both in and out. */
-export function Sheet({ open, label, onClose, children }: { open: boolean; label: string; onClose: () => void; children: ReactNode }) {
+export function Sheet({ open, label, onClose, children, className = "", from }: { open: boolean; label: string; onClose: () => void; children: ReactNode; className?: string; /** Screen point the sheet grows out of. */ from?: { x: number; y: number } }) {
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     const dialog = ref.current;
@@ -14,7 +14,8 @@ export function Sheet({ open, label, onClose, children }: { open: boolean; label
   return (
     <dialog
       ref={ref}
-      className="sheet"
+      className={`sheet ${className}`.trim()}
+      style={from ? ({ "--from-x": `${from.x - window.innerWidth / 2}px`, "--from-y": `${from.y - window.innerHeight / 2}px` } as React.CSSProperties) : undefined}
       aria-label={label}
       onCancel={(event) => {
         event.preventDefault();

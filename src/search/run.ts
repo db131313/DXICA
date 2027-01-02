@@ -124,15 +124,15 @@ function dropMeasuredSmall(cards: FoundCard[]): FoundCard[] {
   return kept.length >= 20 ? kept : cards;
 }
 
-async function keywordImages(query: string, key: string, signal: AbortSignal): Promise<FoundCard[]> {
-  const large = await serperImages(query, key, signal, true);
+async function keywordImages(query: string, key: string, signal: AbortSignal, since = ""): Promise<FoundCard[]> {
+  const large = await serperImages(query, key, signal, true, since);
   let pool = large;
   if (!largeFilterLooksReal(large)) {
-    pool = await serperImages(query, key, signal, false);
+    pool = await serperImages(query, key, signal, false, since);
   }
   let ranked = rankImageCards(pool);
   if (ranked.length < GOOD_IMAGE_TARGET) {
-    const extra = largeFilterLooksReal(large) ? await serperImages(query, key, signal, false) : [];
+    const extra = largeFilterLooksReal(large) ? await serperImages(query, key, signal, false, since) : [];
     ranked = rankImageCards([...ranked, ...extra]);
   }
   return ranked;
@@ -142,12 +142,12 @@ type SourceJob = { name: string; run: () => Promise<FoundCard[]> };
 
 const SERPER_JOBS = new Set(["Serper images", "Serper news", "Serper videos", "Serper web"]);
 
-function serperKeywordJobs(query: string, signal: AbortSignal, key: string): SourceJob[] {
+function serperKeywordJobs(query: string, signal: AbortSignal, key: string, since?: string): SourceJob[] {
   return [
-    { name: "Serper images", run: () => keywordImages(query, key, signal) },
-    { name: "Serper news", run: () => serperNews(query, key, signal) },
-    { name: "Serper videos", run: () => serperVideos(query, key, signal) },
-    { name: "Serper web", run: () => serperWeb(query, key, signal) },
+    { name: "Serper images", run: () => keywordImages(query, key, signal, since) },
+    { name: "Serper news", run: () => serperNews(query, key, signal, since) },
+    { name: "Serper videos", run: () => serperVideos(query, key, signal, since) },
+    { name: "Serper web", run: () => serperWeb(query, key, signal, since) },
   ];
 }
 
@@ -161,7 +161,7 @@ function freeKeywordJobs(query: string, signal: AbortSignal): SourceJob[] {
   ];
 }
 
-async function jobsForPart(part: ParsedPart, platform: string | undefined, signal: AbortSignal, k: SearchKeys, paid: boolean): Promise<{ jobs: SourceJob[]; note?: string; background?: SourceJob[] }> {
+async function jobsForPart(part: ParsedPart, platform: string | undefined, signal: AbortSignal, k: SearchKeys, paid: boolean, since?: string): Promise<{ jobs: SourceJob[]; note?: string; background?: SourceJob[] }> {
   if (part.type === "keyword") return { jobs: [] };
   if (part.type === "url") {
     if (/\.(rss|xml|atom)(\?|$)/i.test(part.value) || /\/feed\/?$/i.test(part.value)) {
@@ -186,7 +186,7 @@ async function jobsForPart(part: ParsedPart, platform: string | undefined, signa
     } else if (k.serper && paid) {
       jobs.push({
         name: "Serper account",
-        run: async () => (await serperImages(accountQuery(chosen, handle), k.serper!, signal)).filter((card) => belongsToAccount(card, chosen, handle)),
+        run: async () => (await serperImages(accountQuery(chosen, handle), k.serper!, signal, false, since)).filter((card) => belongsToAccount(card, chosen, handle)),
       });
       if (!k.apify) note = "Showing posts Google has found. The newest may be missing.";
     } else if (!k.serper) {
@@ -277,7 +277,7 @@ async function runJobs(
   return generate();
 }
 
-export async function* runSearch(query: string, options: { platform?: string; skipCache?: boolean; signal?: AbortSignal } = {}): AsyncGenerator<SearchEvent> {
+export async function* runSearch(query: string, options: { platform?: string; skipCache?: boolean; signal?: AbortSignal; /** Google date filter, such as "qdr:w". Only newer results come back. */ since?: string } = {}): AsyncGenerator<SearchEvent> {
   const parsed = parseQuery(query);
   const signal = combineSignal(options.signal);
   const k = keys();
@@ -318,7 +318,7 @@ export async function* runSearch(query: string, options: { platform?: string; sk
   const planned: SourceJob[] = [];
   if (keywordQuery) {
     if (serperUsable) {
-      planned.push(...serperKeywordJobs(keywordQuery, signal, k.serper!));
+      planned.push(...serperKeywordJobs(keywordQuery, signal, k.serper!, options.since));
       serperAttempted = true;
     } else {
       planned.push(...freeKeywordJobs(keywordQuery, signal));
@@ -326,7 +326,7 @@ export async function* runSearch(query: string, options: { platform?: string; sk
   }
   for (const part of parsed.parts) {
     if (part.type === "keyword") continue;
-    const plan = await jobsForPart(part, options.platform, signal, k, paid);
+    const plan = await jobsForPart(part, options.platform, signal, k, paid, options.since);
     planned.push(...plan.jobs);
     if (plan.background) background.push(...plan.background);
     if (plan.note && !notes.includes(plan.note)) notes.push(plan.note);
@@ -399,7 +399,7 @@ export async function* runSearch(query: string, options: { platform?: string; sk
 
   if (stopped()) return;
   const finalCards = usedGoogle ? rankGoogleCards(collected.flat()) : mixCards(collected);
-  if (usedGoogle && finalCards.length) await writeCache(query, finalCards, options.platform);
+  if (usedGoogle && finalCards.length && !options.since) await writeCache(query, finalCards, options.platform);
   if (k.serper && paid && serperAttempted) {
     await requireDb().insert(scrapeRuns).values({
       id: newId("run"),

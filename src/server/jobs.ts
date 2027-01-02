@@ -1,10 +1,11 @@
-import { and, eq, lte } from "drizzle-orm";
-import { LIMITS, refreshIntervalMs, type PlanId } from "@/config/limits";
+import { and, eq, isNull, lte } from "drizzle-orm";
+import { LIMITS } from "@/config/limits";
+import { googleSince, nextUpdateAt } from "@/config/schedule";
 import { requireDb } from "./db/holder";
-import { domains, pages, sources } from "./db/schema";
+import { domains, pages } from "./db/schema";
 import { allowLocalServices, jobSecret } from "./env";
 import { onNetlify } from "./platform";
-import { searchPage } from "./run-search";
+import { refreshPage } from "./run-search";
 import { expireGracePeriods } from "./services/billing";
 import { checkDomain } from "./services/domains";
 
@@ -36,32 +37,35 @@ export async function runDueJobs() {
   }
 }
 
-export async function listDuePages() {
-  const db = requireDb();
-  const rows = await db.select().from(pages).where(and(eq(pages.status, "published"), eq(pages.plan, "pro")));
-  const now = Date.now();
-  const due = [];
-  for (const page of rows) {
-    const [source] = await db.select().from(sources).where(eq(sources.pageId, page.id));
-    const interval = refreshIntervalMs(page.plan as PlanId, source?.sourceType ?? "search");
-    if (!interval) continue;
-    const last = page.lastRefreshAt?.getTime() ?? 0;
-    if (now - last >= interval) due.push(page);
-  }
-  return due;
+export async function listDuePages(now = Date.now()) {
+  const rows = await requireDb().select().from(pages).where(and(eq(pages.status, "published"), eq(pages.plan, "pro")));
+  return rows.filter((page) => {
+    const next = nextUpdateAt(page);
+    return Boolean(next && next.getTime() <= now && (page.query || page.keywords));
+  });
 }
 
-export async function refreshPublishedPage(pageId: string) {
+/**
+ * Updates one page if it is due, or right away when its owner asks. The page is claimed first by moving its next date,
+ * so two workers cannot update it together and a failing search is not repeated every few minutes.
+ */
+export async function refreshPublishedPage(pageId: string, options: { now?: boolean; runId?: string } = {}) {
   const db = requireDb();
   const [page] = await db.select().from(pages).where(eq(pages.id, pageId));
   if (!page || page.plan !== "pro" || page.status !== "published") return { skipped: true };
   const query = page.query || page.keywords;
   if (!query) return { skipped: true };
-  const before = await db.select().from(pages).where(eq(pages.id, pageId));
-  await searchPage(pageId, query, undefined, "refresh");
-  const [after] = await db.select().from(pages).where(eq(pages.id, pageId));
-  if (before[0] && after && after.searchStatus === "error") return { skipped: false, kept: true };
-  return { skipped: false };
+  const next = nextUpdateAt(page);
+  if (!options.now && (!next || next.getTime() > Date.now())) return { skipped: true };
+  const claimed = await db
+    .update(pages)
+    .set({ nextRefreshAt: new Date(Date.now() + LIMITS.refreshRetryHours * 3600_000) })
+    .where(and(eq(pages.id, pageId), page.nextRefreshAt ? eq(pages.nextRefreshAt, page.nextRefreshAt) : isNull(pages.nextRefreshAt)))
+    .returning({ id: pages.id });
+  if (!claimed.length) return { skipped: true };
+  const last = Math.max(page.lastRefreshAt?.getTime() ?? 0, page.lastManualSearchAt?.getTime() ?? 0, page.createdAt.getTime());
+  const ok = await refreshPage(pageId, query, { platform: String(page.profile.platform ?? "") || undefined, since: googleSince(new Date(last)), ask: page.approveNewItems, runId: options.runId });
+  return ok ? { skipped: false } : { skipped: false, kept: true };
 }
 
 export async function deleteOldDrafts() {

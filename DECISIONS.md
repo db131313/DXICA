@@ -16,4 +16,9 @@
 - Google sign-in stays available when `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` are set. Email and password remain the required account path.
 - The style panel opens on the right. On a narrow screen it sits at the bottom, matching the reference layout.
 - A user-typed website is fetched with `robots.txt`, public DNS checks, and size and time limits. Public APIs are called from the server with the same address checks.
-- Search results are saved as each source answers, then reordered so sources mix. A refresh updates found fields and leaves styles, edits, order and hidden cards alone. An empty or failed refresh removes nothing.
+- Search results are saved as each source answers, then reordered so sources mix. An empty or failed update removes nothing.
+- Pro pages update every week, every two weeks or every month (`pages.refreshEvery`), counted from the last time the page looked for cards. Each update asks Google only for results since then, adds up to 20 new cards in front, and never moves, restyles or removes the others. An update that reaches no source is tried again after a day. `pages.nextRefreshAt` is only a claim or a retry.
+- New cards show right away and stay marked as new until the owner looks at them. With "Ask me before new cards show", they wait in `items.pendingApproval` and visitors do not see them.
+- Deleting a card sets `items.trashedAt`. The row stays, so an update or a repeated search does not bring the card back. Searching for other words clears it. Visitors never receive deleted or waiting cards.
+- Card controls are one toolbar drawn on the screen, not on each card, so it stays upright on turning 3D cards. On flat layouts a card is dragged to move it, or held first on a touch screen. In 3D layouts dragging turns the scene, so the move button is dragged and the two cards swap.
+- Site icons come from Google's favicon service. A click opens the source, or a preview first when the owner picks that, for one card or all.

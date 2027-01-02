@@ -89,6 +89,8 @@ export const pages = pgTable("pages", {
   styleTouched: boolean("styleTouched").notNull().default(false),
   cardOrder: jsonb("cardOrder").notNull().$type<string[]>().default([]),
   lastRefreshAt: timestamp("lastRefreshAt", { withTimezone: true }),
+  refreshEvery: text("refreshEvery").notNull().default("week"),
+  nextRefreshAt: timestamp("nextRefreshAt", { withTimezone: true }),
   lastManualSearchAt: timestamp("lastManualSearchAt", { withTimezone: true }),
   createdAt: timestamp("createdAt", { withTimezone: true }).notNull(),
   updatedAt: timestamp("updatedAt", { withTimezone: true }).notNull(),
@@ -144,6 +146,10 @@ export const items = pgTable(
     imageHeight: integer("imageHeight"),
     aspect: real("aspect").notNull().default(1),
     hidden: boolean("hidden").notNull().default(false),
+    /** Deleted by the owner. The row stays, so an update knows not to bring the card back. */
+    trashedAt: timestamp("trashedAt", { withTimezone: true }),
+    /** Set when an update adds the card, cleared once the owner has looked at it. */
+    arrivedAt: timestamp("arrivedAt", { withTimezone: true }),
     sortOrder: integer("sortOrder").notNull().default(0),
     styleOverrides: jsonb("styleOverrides").notNull().$type<Record<string, unknown>>().default({}),
     imageHash: text("imageHash").notNull().default(""),

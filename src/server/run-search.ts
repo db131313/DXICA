@@ -5,7 +5,8 @@ import { GOOGLE_OFF } from "@/search/run";
 import { requireDb } from "./db/holder";
 import { items, pages } from "./db/schema";
 import { newId } from "./ids";
-import { applyMixedOrder, saveFoundCards, setSearchState } from "./persist";
+import { applyMixedOrder, clearCards, saveFoundCards, setSearchState } from "./persist";
+import type { FoundCard } from "@/search/types";
 
 type PageRun = { id: string; controller: AbortController };
 
@@ -69,11 +70,39 @@ async function stillCurrent(pageId: string, runId: string): Promise<boolean> {
   return false;
 }
 
-async function clearResults(pageId: string) {
-  await requireDb().delete(items).where(eq(items.pageId, pageId));
+const showing = (row: typeof items.$inferSelect) => !row.hidden && !row.trashedAt && !row.pendingApproval;
+
+/**
+ * Looks for cards that are new since the last time. Nothing on the page changes until the search has ended,
+ * and nothing already there is moved, restyled or removed. Returns false when no source answered, so it can be tried again.
+ */
+export async function refreshPage(pageId: string, query: string, options: { platform?: string; since?: string; ask?: boolean; runId?: string } = {}): Promise<boolean> {
+  const run = options.runId !== undefined && isCurrent(pageId, options.runId) ? pageRuns().get(pageId)! : prepareSearchRun(pageId);
+  if (options.runId !== run.id) await claimSearchRun(pageId, run.id);
+  let cards: FoundCard[] = [];
+  let answered = false;
+  try {
+    for await (const event of runSearch(query, { platform: options.platform, skipCache: true, since: options.since, signal: run.controller.signal })) {
+      if (!(await stillCurrent(pageId, run.id))) return false;
+      if (event.type === "cards") cards = event.cards;
+      if (event.type === "done") answered = event.reports.some((report) => report.ok);
+    }
+    answered ||= cards.length > 0;
+    return await withPageLock(pageId, async () => {
+      if (!(await stillCurrent(pageId, run.id))) return false;
+      const added = await saveFoundCards(pageId, cards, "refresh", { ask: options.ask });
+      await setSearchState(pageId, answered ? "done" : "error", !answered ? "The update could not reach any source." : added ? `${added} new ${added === 1 ? "card" : "cards"}` : "Nothing new this time");
+      if (answered) await requireDb().update(pages).set({ lastRefreshAt: new Date(), nextRefreshAt: null }).where(eq(pages.id, pageId));
+      return answered;
+    });
+  } catch (error) {
+    console.error("DXICA: update failed", error);
+    if (await stillCurrent(pageId, run.id)) await setSearchState(pageId, "error", "The update failed.");
+    return false;
+  }
 }
 
-export async function searchPage(pageId: string, query: string, platform?: string, mode: "replace" | "refresh" = "replace", runId?: string) {
+export async function searchPage(pageId: string, query: string, platform?: string, runId?: string) {
   const claimed = runId !== undefined;
   // A newer search replaced this one before it started.
   if (claimed && !isCurrent(pageId, runId)) return;
@@ -81,28 +110,26 @@ export async function searchPage(pageId: string, query: string, platform?: strin
   try {
     if (!claimed) await claimSearchRun(pageId, run.id);
     if (!(await stillCurrent(pageId, run.id))) return;
-    if (mode === "replace") {
-      await withPageLock(pageId, async () => {
-        if (!(await stillCurrent(pageId, run.id))) return;
-        await clearResults(pageId);
-      });
-    }
+    await withPageLock(pageId, async () => {
+      if (!(await stillCurrent(pageId, run.id))) return;
+      await clearCards(pageId, false);
+    });
     if (!(await stillCurrent(pageId, run.id))) return;
     await setSearchState(pageId, "running", "Searching");
     let count = 0;
     let googleNote = "";
     let finished = false;
-    for await (const event of runSearch(query, { platform, skipCache: mode === "refresh", signal: run.controller.signal })) {
+    for await (const event of runSearch(query, { platform, signal: run.controller.signal })) {
       if (!(await stillCurrent(pageId, run.id)) || run.controller.signal.aborted) return;
       if (event.type === "cards") {
         await withPageLock(pageId, async () => {
           if (!(await stillCurrent(pageId, run.id))) return;
-          await saveFoundCards(pageId, event.cards, mode === "replace" ? "replace" : "refresh");
+          await saveFoundCards(pageId, event.cards, "replace");
           if (!(await stillCurrent(pageId, run.id))) return;
-          if (mode === "replace") await applyMixedOrder(pageId, event.cards);
+          await applyMixedOrder(pageId, event.cards);
           if (!(await stillCurrent(pageId, run.id))) return;
           const rows = await requireDb().select().from(items).where(eq(items.pageId, pageId));
-          count = rows.filter((row) => !row.hidden).length;
+          count = rows.filter(showing).length;
           await setSearchState(pageId, "running", googleNote ? `${count} results. ${googleNote}` : `${count} results`);
         });
       } else if (event.type === "status") {
@@ -116,7 +143,7 @@ export async function searchPage(pageId: string, query: string, platform?: strin
         await withPageLock(pageId, async () => {
           if (!(await stillCurrent(pageId, run.id))) return;
           const rows = await requireDb().select().from(items).where(eq(items.pageId, pageId));
-          count = rows.filter((row) => !row.hidden).length;
+          count = rows.filter(showing).length;
           const failed = event.reports.filter((report) => !report.ok && !report.missingKey).map((report) => report.name);
           const googleOff = event.note && Object.values(GOOGLE_OFF).some((message) => event.note!.includes(message)) ? event.note : "";
           const blocked = event.note && (event.note.includes(SEARCH_LIMIT_MESSAGES.monthly) || event.note.includes(SEARCH_LIMIT_MESSAGES["serper-credits"]) || Boolean(googleOff))
@@ -130,18 +157,12 @@ export async function searchPage(pageId: string, query: string, platform?: strin
                 ? `Could not reach ${failed.join(" or ")}. Check your connection and try again.`
                 : "Nothing found. Try other words, or an @handle.";
           await setSearchState(pageId, blocked && !count && !googleOff ? "error" : "done", message);
-          if (mode === "refresh" && count) {
-            await requireDb().update(pages).set({ lastRefreshAt: new Date(), updatedAt: new Date() }).where(eq(pages.id, pageId));
-          }
         });
       }
     }
     if (!finished && (await stillCurrent(pageId, run.id))) {
       // The time limit ended the search. Keep what was found instead of leaving the page searching forever.
       await setSearchState(pageId, count ? "done" : "error", count ? `${count} results` : "The search took too long. Try again.");
-      if (mode === "refresh" && count) {
-        await requireDb().update(pages).set({ lastRefreshAt: new Date(), updatedAt: new Date() }).where(eq(pages.id, pageId));
-      }
     }
   } catch (error) {
     if (!(await stillCurrent(pageId, run.id)) || run.controller.signal.aborted) return;

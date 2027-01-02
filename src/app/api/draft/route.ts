@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { boot } from "@/server/boot";
-import { getPageBundle, latestDraftFor, latestOwnedPage } from "@/server/dal/pages";
+import { getPageBundle, latestDraftFor, latestOwnedPage, newCardsFor } from "@/server/dal/pages";
 import { getOwner } from "@/server/owner";
 
 export async function GET() {
@@ -8,7 +8,8 @@ export async function GET() {
   const owner = await getOwner();
   if (!owner) return NextResponse.json({ draft: null });
   const page = (await latestDraftFor(owner)) ?? (owner.kind === "user" ? await latestOwnedPage(owner) : null);
-  if (!page) return NextResponse.json({ draft: null });
+  const news = await newCardsFor(owner);
+  if (!page) return NextResponse.json({ draft: null, news });
   const bundle = await getPageBundle(page.id, owner);
-  return NextResponse.json({ draft: bundle });
+  return NextResponse.json({ draft: bundle, news });
 }

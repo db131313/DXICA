@@ -5,9 +5,14 @@ import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { BGS, BG_FX, CARD_KEYS, MORE_FONTS, TEXT_KEYS, TONES, cardCss, defaultDesign, fontStack, sanitizeDesign, type LayoutId, type PageDesign } from "@/styles/registry";
 import { HANDLE_PLATFORMS } from "@/search/query";
-import { cardsFromBundle, designFromBundle, keepLocal, type Bundle, type EditorCard } from "./cards";
+import { EVERY_NAME, EVERY_SHORT, isRefreshEvery, nextUpdateAt, type RefreshEvery } from "@/config/schedule";
+import { cardsFromBundle, designFromBundle, isOn, keepLocal, keepOrder, moveTo, swapCards, type Bundle, type EditorCard } from "./cards";
 import { Backdrop, FX_NAMES } from "./Backdrop";
 import { CardImage } from "./CardImage";
+import { CardPreview, type PreviewCard } from "./CardPreview";
+import { CardTools } from "./CardTools";
+import { Favicon } from "./Favicon";
+import { NewCards, Trash } from "./NewCards";
 import { drawScale, stageDepth } from "./draw-scale";
 import { D3, ICONS, LIVE, LOOKS, NAMES, layoutCards, type Place } from "./layouts";
 import { MORE_LOOKS, SPIN, stageTransform } from "./layouts-more";
@@ -23,10 +28,12 @@ type Tile = EditorCard & {
   h: number;
   op: number;
   draw: number;
+  /** The element the sizes above were written to. A restored card gets a new one. */
+  el?: HTMLDivElement;
 };
 
 type Section = null | "layout" | "background" | "style";
-type SheetName = "publish" | "upgrade" | "billing" | "link" | "image";
+type SheetName = "publish" | "upgrade" | "billing" | "link" | "image" | "new" | "trash";
 const ALL_LOOKS = [...LOOKS.map(([id, look]) => [id, { ...look, fx: "", hue: 265 }] as const), ...MORE_LOOKS];
 const BACK_ICON = "M2 3h20v18H2zM4 5v9l5-5 5 5 3-3 3 3V5zM15 7h2v2h-2z";
 
@@ -40,6 +47,9 @@ const INK: [string, string][] = [
   ["#d9e4dd", "#111"],
   ["#ff9ec4", "#111"],
 ];
+
+/** A card without a picture keeps its colour when cards are moved or deleted. */
+const inkOf = (id: string) => INK[[...id].reduce((sum, letter) => (sum * 31 + letter.charCodeAt(0)) >>> 0, 7) % INK.length]!;
 
 const STYLE_ICON = "M3 5h18v2H3zM3 11h18v2H3zM3 17h18v2H3zM7 3h3v6H7zM14 9h3v6h-3zM6 15h3v6H6z";
 const SHUFFLE_ICON = "M2 6h5l10 12h1v-3l5 4-5 4v-3h-2L6 8H2zM2 18h4l3-3 1 2-3 3H2zM13 9l3-3h2V3l5 4-5 4V8h-1l-3 3z";
@@ -95,7 +105,15 @@ export function DxicaApp({
   const [platform, setPlatform] = useState<string | undefined>();
   const [touched, setTouched] = useState(saved?.page.styleTouched ?? false);
   const [plan, setPlan] = useState(saved?.page.plan ?? "free");
-  const [lastRefresh, setLastRefresh] = useState(saved?.page.lastRefreshAt ?? null);
+  const [times, setTimes] = useState(() => timesOf(saved));
+  const [every, setEvery] = useState<RefreshEvery>(saved && isRefreshEvery(saved.page.refreshEvery) ? saved.page.refreshEvery : "week");
+  const [ask, setAsk] = useState(saved?.page.approveNewItems ?? false);
+  const [wantsPro, setWantsPro] = useState(false);
+  const [news, setNews] = useState<{ id: string; query: string; count: number } | null>(null);
+  const [toast, setToast] = useState<{ id: string } | null>(null);
+  const [look, setLook] = useState<{ id: string; from: { x: number; y: number } } | null>(null);
+  const [lookOpen, setLookOpen] = useState(false);
+  const [frozen, setFrozen] = useState<string[] | null>(null); // Page order of the elements while a card is being dragged.
   const [, setHistory] = useState<{ design: PageDesign; cards: EditorCard[] }[]>([]);
   const [, setFuture] = useState<{ design: PageDesign; cards: EditorCard[] }[]>([]);
   const [searching, setSearching] = useState(initial?.page.searchStatus === "running");
@@ -117,7 +135,15 @@ export function DxicaApp({
   const pull = useRef({ x: 0, y: 0 });
   const lookIndex = useRef(0);
   const pageIdRef = useRef(pageId);
-  useGrab(viewRef, cam, design.layout, D3.has(design.layout));
+  const holdRef = useRef(false); // The scene waits while someone uses the card toolbar or looks at a card.
+  const lookRef = useRef(false);
+  const orderTouched = useRef(false);
+  const beforeMove = useRef<EditorCard[]>([]);
+  const lastMove = useRef(0);
+  useGrab(viewRef, cam, design.layout, D3.has(design.layout), !published && on);
+  useEffect(() => {
+    lookRef.current = lookOpen;
+  }, [lookOpen]);
   useEffect(() => {
     designRef.current = design;
   }, [design]);
@@ -128,7 +154,9 @@ export function DxicaApp({
     cardsRef.current = cards;
   }, [cards]);
 
-  const visible = cards.filter((card) => !card.hidden);
+  const visible = cards.filter(isOn);
+  const fresh = cards.filter((card) => card.fresh && !card.trashed && !card.hidden);
+  const trashed = cards.filter((card) => card.trashed);
   const selectedCard = cards.find((card) => card.id === selected) ?? null;
   const bareHandle = query.trim().startsWith("@") && !query.includes(" ") && !platform;
 
@@ -148,12 +176,26 @@ export function DxicaApp({
         pageTitle: nextDesign.layout ? undefined : undefined,
         styleTouched,
         ...(designOnly
-          ? {}
+          ? {
+              // Search still owns the order, but a delete or edit made now must already be saved.
+              cards: nextCards.map((card) => ({
+                id: card.id,
+                hidden: card.hidden,
+                trashed: Boolean(card.trashed),
+                fresh: Boolean(card.fresh),
+                pending: Boolean(card.pending),
+                overrides: card.edit,
+                styleOverrides: card.over,
+              })),
+            }
           : {
               cardOrder: nextCards.map((card) => card.id),
               cards: nextCards.map((card, index) => ({
                 id: card.id,
                 hidden: card.hidden,
+                trashed: Boolean(card.trashed),
+                fresh: Boolean(card.fresh),
+                pending: Boolean(card.pending),
                 sortOrder: index,
                 overrides: card.edit,
                 styleOverrides: card.over,
@@ -168,8 +210,10 @@ export function DxicaApp({
     let cancelled = false;
     void fetch("/api/draft")
       .then((res) => res.json())
-      .then((data: { draft: Bundle | null }) => {
-        if (cancelled || !data.draft?.page) return;
+      .then((data: { draft: Bundle | null; news?: { id: string; query: string; count: number } | null }) => {
+        if (cancelled) return;
+        setNews(data.news ?? null);
+        if (!data.draft?.page) return;
         const last = data.draft.page.query || data.draft.page.keywords;
         if (!last && !data.draft.items.length) return;
         setContinueDraft({ id: data.draft.page.id, query: last || "saved page" });
@@ -217,6 +261,7 @@ export function DxicaApp({
       const prev = tilesRef.current.find((tile) => tile.id === card.id);
       return {
         ...card,
+        hidden: !isOn(card),
         at: prev?.at ?? { x: 0, y: (typeof window === "undefined" ? 800 : window.innerHeight) * 0.42, w: 40, h: 40, z: -400, rx: 0, ry: 0, o: 0 },
         to: prev?.to ?? null,
         settled: prev?.settled ?? false,
@@ -224,6 +269,7 @@ export function DxicaApp({
         h: prev?.h ?? 0,
         op: prev?.op ?? 0,
         draw: prev?.draw ?? 1,
+        el: prev?.el,
       };
     });
     tilesRef.current = tiles;
@@ -255,7 +301,7 @@ export function DxicaApp({
       const stage = stageRef.current;
       if (!view || !stage || !tiles.length) return;
       if (d3) {
-        if (!cam.current.held && !still && !selected) {
+        if (!cam.current.held && !holdRef.current && !lookRef.current && !still && !selected) {
           cam.current.t += dt * d.speed;
           cam.current.yaw += dt * 9 * d.speed;
         }
@@ -302,6 +348,12 @@ export function DxicaApp({
       for (const tile of tilesRef.current) {
         const el = tileElsRef.current.get(tile.id);
         if (tile.hidden || !tile.to || !el) continue;
+        if (tile.el !== el) {
+          tile.el = el;
+          tile.w = tile.h = 0;
+          tile.op = -1;
+          tile.draw = 1;
+        }
         const c = tile.at;
         const jump = Boolean(tile.to.jump && Math.abs(tile.to.z - c.z) > 700);
         for (const p of ["x", "y", "z", "rx", "ry", "rz", "w", "h", "o"] as const) {
@@ -373,10 +425,11 @@ export function DxicaApp({
           if (!bundle.items) return;
           setCards((prev) => {
             const edits = new Map(prev.map((card) => [card.id, card]));
-            const next = cardsFromBundle(bundle).map((card) => {
+            const merged = cardsFromBundle(bundle).map((card) => {
               const old = edits.get(card.id);
               return old ? keepLocal(card, old) : card;
             });
+            const next = orderTouched.current ? keepOrder(merged, prev) : merged;
             if (next.length === prev.length && next.every((card, index) => card.id === prev[index]?.id && card.img === prev[index]?.img && card.srcset === prev[index]?.srcset && card.hidden === prev[index]?.hidden)) {
               return prev;
             }
@@ -384,7 +437,7 @@ export function DxicaApp({
           });
           setStatus(bundle.page.searchMessage);
           setPlan(bundle.page.plan);
-          setLastRefresh(bundle.page.lastRefreshAt);
+          setTimes(timesOf(bundle));
           setSources(bundle.sources ?? []);
           if (bundle.page.searchStatus !== "running") setSearching(false);
         })
@@ -432,6 +485,7 @@ export function DxicaApp({
     setStatus("Searching");
     setSearching(true);
     setCards([]);
+    orderTouched.current = false;
     const res = await fetch("/api/search", {
       method: "POST",
       headers: { "content-type": "application/json" },
@@ -513,6 +567,7 @@ export function DxicaApp({
   }
   function openSheet(next: SheetName) {
     setError("");
+    setWantsPro(false);
     setBusy(false);
     setSection(null);
     setSelected(null);
@@ -615,6 +670,15 @@ export function DxicaApp({
       setError(data.error ?? "Could not publish.");
       return;
     }
+    if (wantsPro) {
+      // They came here from Upgrade, so go on to checkout.
+      const paid = await fetch("/api/billing", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ interval }) });
+      const next = (await paid.json().catch(() => ({}))) as { url?: string };
+      if (next.url) {
+        window.location.href = next.url;
+        return;
+      }
+    }
     window.location.href = data.url ?? "/";
   }
 
@@ -627,14 +691,54 @@ export function DxicaApp({
     const data = (await res.json()) as { url?: string; error?: string };
     if (res.status === 401) {
       openSheet("publish");
-      setError("Publish the page first, then upgrade.");
+      setWantsPro(true);
       return;
     }
     if (data.url) window.location.href = data.url;
     else setError(data.error ?? "Billing is not available.");
   }
 
-  const autoLabel = plan === "pro" && lastRefresh ? `Updated ${relative(lastRefresh)}` : "Self-updating: off";
+  const autoLabel = plan === "pro" ? EVERY_SHORT[every] : "Self-updating: off";
+  const nextUpdate = nextUpdateAt({ ...times, refreshEvery: every });
+  const saveSettings = (patch: { refreshEvery?: RefreshEvery; approveNewItems?: boolean }) => {
+    if (!pageIdRef.current) return;
+    void fetch(`/api/pages/${pageIdRef.current}`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify(patch) });
+  };
+  const chooseEvery = (value: string) => {
+    if (!isRefreshEvery(value)) return;
+    setEvery(value);
+    saveSettings({ refreshEvery: value });
+  };
+  async function checkNow() {
+    setBusy(true);
+    setError("");
+    const res = await fetch(`/api/pages/${pageIdRef.current}/refresh`, { method: "POST" }).catch(() => null);
+    setBusy(false);
+    if (!res?.ok) {
+      const data = (await res?.json().catch(() => ({}))) as { error?: string } | undefined;
+      setError(data?.error ?? "That did not go through. Try again.");
+      return;
+    }
+    setSheet(null);
+    setStatus("Looking for new cards");
+    setSearching(true);
+  }
+
+  useEffect(() => {
+    if (!toast) return;
+    const timer = setTimeout(() => setToast(null), 7000);
+    return () => clearTimeout(timer);
+  }, [toast]);
+
+  const previewOf = (card: EditorCard): PreviewCard => {
+    const img = val(card, "img");
+    const own = typeof card.edit.img === "string";
+    const url = val(card, "url");
+    return { id: card.id, title: val(card, "title"), by: val(card, "by"), text: card.text ?? "", url, host: hostOf(url), img, srcset: own ? undefined : card.srcset, placeholder: own ? undefined : card.placeholder, width: card.width, height: card.height };
+  };
+  const lookAt = look ? visible.findIndex((card) => card.id === look.id) : -1;
+  const lookCard = lookAt >= 0 ? visible[lookAt]! : null;
+  const drawn = frozen ? [...cards].sort((a, b) => frozen.indexOf(a.id) - frozen.indexOf(b.id)) : cards;
 
   return (
     <>
@@ -677,6 +781,11 @@ export function DxicaApp({
               Continue: {continueDraft.query}
             </Link>
           )}
+          {!on && news && (
+            <Link id="news" href={`/edit/${news.id}`}>
+              {news.count} new {news.count === 1 ? "card" : "cards"} on {news.query}
+            </Link>
+          )}
           {bareHandle && on && (
             <div className="platforms">
               {HANDLE_PLATFORMS.map((item) => (
@@ -697,11 +806,16 @@ export function DxicaApp({
       )}
       {on && !published && (
         <div id="status" role="status">
-          {status || `${visible.length} results`}
+          {status.replace(/^\d+ results/, `${visible.length} results`) || `${visible.length} results`}
         </div>
       )}
       {on && !published && (
         <div id="top">
+          {fresh.length > 0 && (
+            <button className="pill new" id="fresh" type="button" onClick={() => openSheet("new")}>
+              {fresh.length} new
+            </button>
+          )}
           <button className="pill" id="auto" type="button" onClick={() => openSheet(plan === "pro" ? "billing" : "upgrade")}>
             {autoLabel}
           </button>
@@ -720,16 +834,18 @@ export function DxicaApp({
         }}
       >
         <div id="stage" ref={stageRef}>
-          {cards.map((card, index) => {
-            if (card.hidden) return null;
+          {drawn.map((card) => {
+            if (!isOn(card)) return null;
             const v = styleOf(card);
             const css = cardCss(design, card.over);
             const img = val(card, "img");
             const href = /^https?:/.test(val(card, "url")) ? val(card, "url") : "#";
-            const ink = INK[index % INK.length]!;
+            const ink = inkOf(card.id);
+            const host = hostOf(href);
             return (
               <div
                 key={card.id}
+                data-id={card.id}
                 className={`tile${selected === card.id ? " sel" : ""}`}
                 ref={(el) => {
                   if (el) {
@@ -751,13 +867,19 @@ export function DxicaApp({
                   data-parts={String(v.parts ?? design.parts)}
                   data-tb={String(v.tb ?? design.tb)}
                   data-tp={String(v.tp ?? design.tp)}
-                  aria-label={`${val(card, "title")}, opens ${hostOf(href)}`}
+                  data-round={v.mask === "circle" || Number(v.r) >= 100 ? "1" : undefined}
+                  aria-label={v.open === "preview" ? `${val(card, "title")}, preview` : `${val(card, "title")}, opens ${host}`}
                   onClick={(event) => {
                     if (styling && !published) {
                       event.preventDefault();
                       setSelected(card.id);
                       setScope("one");
                       setTab("Card");
+                    } else if (v.open === "preview" && href !== "#" && !event.metaKey && !event.ctrlKey && !event.shiftKey) {
+                      event.preventDefault();
+                      const box = event.currentTarget.getBoundingClientRect();
+                      setLook({ id: card.id, from: { x: box.left + box.width / 2, y: box.top + box.height / 2 } });
+                      setLookOpen(true);
                     }
                   }}
                 >
@@ -779,6 +901,7 @@ export function DxicaApp({
                       <span>{val(card, "title")}</span>
                     </div>
                   )}
+                  {v.icon === "on" && <Favicon host={host} />}
                   <div className="cap">
                     <div>
                       <b>{val(card, "title")}</b>
@@ -792,6 +915,40 @@ export function DxicaApp({
           })}
         </div>
       </main>
+      {on && !published && (
+        <CardTools
+          view={viewRef}
+          tiles={tileElsRef}
+          holdRef={holdRef}
+          is3d={D3.has(design.layout)}
+          off={sheet !== null || lookOpen || selected !== null}
+          onEdit={(id) => {
+            setSection("style");
+            setSelected(id);
+            setScope("one");
+            setTab("Edit");
+          }}
+          onDelete={trashCard}
+          onMoveStart={() => {
+            pushHistory();
+            beforeMove.current = cardsRef.current;
+            setFrozen(cardsRef.current.map((card) => card.id));
+          }}
+          onMoveOver={moveOver}
+          onSwap={(id, target) => {
+            orderTouched.current = true;
+            setCards((prev) => swapCards(prev, id, target));
+          }}
+          onMoveCancel={() => setCards(beforeMove.current)}
+          onMoveEnd={() => setFrozen(null)}
+        />
+      )}
+      {toast && !published && (
+        <div id="toast" role="status">
+          Card deleted
+          <button type="button" onClick={() => { restoreCard(toast.id); setToast(null); }}>Undo</button>
+        </div>
+      )}
       {on && !published && (
         <nav id="dock" aria-label="Page tools">
           {([["layout", "Layout", ICONS[design.layout]], ["background", "Backdrop", BACK_ICON], ["style", "Style", STYLE_ICON]] as const).map(([id, name, icon]) => (
@@ -889,6 +1046,8 @@ export function DxicaApp({
               <Range label="Border" value={panelValue.bw} min={0} max={16} onChange={(value) => setCardStyle("bw", value)} />
               <div className="row"><span>Border color</span><input type="color" aria-label="Border color" value={panelValue.bc} onChange={(event) => setCardStyle("bc", event.target.value)} /></div>
               <Range label="Shadow" value={panelValue.shadow} min={0} max={80} onChange={(value) => setCardStyle("shadow", value)} />
+              <Seg label="Site icon" value={panelValue.icon} options={[["on", "On"], ["off", "Off"]]} onChange={(value) => setCardStyle("icon", value)} />
+              <Seg label="On click" value={panelValue.open} options={[["link", "Open site"], ["preview", "Preview"]]} onChange={(value) => setCardStyle("open", value)} />
               <button className="more" type="button" onClick={() => setMore((value) => !value)}>{more ? "Less" : "More"}</button>
               {more && (
                 <>
@@ -947,7 +1106,7 @@ export function DxicaApp({
               <div className="acts">
                 <button type="button" onClick={() => moveCard(selectedCard.id, -1)}>Earlier</button>
                 <button type="button" onClick={() => moveCard(selectedCard.id, 1)}>Later</button>
-                <button type="button" onClick={() => { pushHistory(); setCards((prev) => prev.map((card) => card.id === selectedCard.id ? { ...card, hidden: true } : card)); setSelected(null); }}>Hide</button>
+                <button type="button" onClick={() => trashCard(selectedCard.id)}>Delete</button>
               </div>
               <div className="acts">
                 <button type="button" onClick={() => { pushHistory(); setCards((prev) => prev.map((card) => card.id === selectedCard.id ? { ...card, edit: {}, over: {} } : card)); }}>Reset card</button>
@@ -968,6 +1127,7 @@ export function DxicaApp({
                 {sources.length ? sources.map((source) => <p key={source.id}>{source.input || source.sourceType}</p>) : <p>{query}</p>}
                 <button className="wide" type="button" onClick={() => void search()}>Search these sources again</button>
               </div>
+              {trashed.length > 0 && <button className="wide" type="button" onClick={() => openSheet("trash")}>Deleted cards ({trashed.length})</button>}
               {cards.some((card) => card.hidden) && (
                 <button className="wide" type="button" onClick={() => { pushHistory(); setCards((prev) => prev.map((card) => ({ ...card, hidden: false }))); }}>
                   Show {cards.filter((card) => card.hidden).length} hidden
@@ -982,6 +1142,14 @@ export function DxicaApp({
           {lastSheet === "upgrade" && (
             <>
               <h2>A page that updates itself</h2>
+              <p>We look for new cards and add them in your style. Delete any you don&apos;t want.</p>
+              <h3>How often?</h3>
+              <div className="seg" role="group" aria-label="How often">
+                {(["week", "2weeks", "month"] as const).map((id) => (
+                  <button key={id} type="button" aria-pressed={every === id} onClick={() => chooseEvery(id)}>{EVERY_NAME[id]}</button>
+                ))}
+              </div>
+              <h3>Pay</h3>
               <div className="seg">
                 {([["month", "Monthly"], ["year", "Yearly, save $24"]] as const).map(([id, name]) => (
                   <button key={id} type="button" aria-pressed={interval === id} onClick={() => setBillInterval(id)}>{name}</button>
@@ -989,7 +1157,7 @@ export function DxicaApp({
               </div>
               <div className="price"><b>{interval === "month" ? "$12" : "$120"}</b><span>{interval === "month" ? "a month" : "a year"}</span></div>
               <ul>
-                <li>New results arrive by themselves</li>
+                <li>New cards {EVERY_NAME[every].toLowerCase()}</li>
                 <li>Your own domain</li>
                 <li>No DXICA badge</li>
               </ul>
@@ -999,15 +1167,40 @@ export function DxicaApp({
           )}
           {lastSheet === "billing" && (
             <>
-              <h2>Self-updating is on</h2>
-              <p>New results arrive in your style. Manage your plan and domain in settings.</p>
-              <Link className="cta" href="/settings">Open settings</Link>
+              <h2>{every === "off" ? "Updates are off" : "Your page updates itself"}</h2>
+              <p>
+                {every === "off" ? "Pick how often to look for new cards." : initial?.page.status !== "published" ? "Publish the page to start the updates." : nextUpdate ? `Next update: ${dayOf(nextUpdate)}.` : ""}
+                {times.lastRefreshAt ? ` Last one: ${dayOf(new Date(times.lastRefreshAt))}.` : ""}
+              </p>
+              <h3>How often?</h3>
+              <div className="seg" role="group" aria-label="How often">
+                {(["week", "2weeks", "month", "off"] as const).map((id) => (
+                  <button key={id} type="button" aria-pressed={every === id} onClick={() => chooseEvery(id)}>{EVERY_NAME[id].replace("Every ", "").replace(/^./, (letter) => letter.toUpperCase())}</button>
+                ))}
+              </div>
+              <label className="check"><input type="checkbox" checked={ask} onChange={(event) => { setAsk(event.target.checked); saveSettings({ approveNewItems: event.target.checked }); }} /> Ask me before new cards show</label>
+              {error && <p className="err" role="alert">{error}</p>}
+              <button className="cta" type="button" disabled={busy || searching || initial?.page.status !== "published"} onClick={() => void checkNow()}>{busy ? "Starting" : "Check for new cards now"}</button>
+              <Link className="quiet" href="/settings">Plan, billing and domain</Link>
             </>
           )}
+          {lastSheet === "new" && (
+            <NewCards
+              key={fresh.map((card) => card.id).join()}
+              cards={fresh}
+              asking={fresh.some((card) => card.pending)}
+              onDone={(gone) => {
+                pushHistory();
+                setCards((prev) => prev.map((card) => (card.fresh ? { ...card, fresh: false, pending: false, trashed: card.trashed || gone.has(card.id) } : card)));
+                setSheet(null);
+              }}
+            />
+          )}
+          {lastSheet === "trash" && <Trash cards={trashed} onRestore={restoreCard} />}
           {lastSheet === "publish" && (
             <form onSubmit={(event) => { event.preventDefault(); void publish(); }}>
               <h2>Put it online</h2>
-              <p>Free. Your styling comes with you.</p>
+              <p>{wantsPro ? "Publish your page first. Checkout comes right after." : "Free. Your styling comes with you."}</p>
               <label className="field">Page name<span className="addr">{window.location.host}/<input required autoComplete="off" autoCapitalize="none" value={handle} onChange={(event) => setHandle(event.target.value.toLowerCase())} /></span></label>
               <label className="field">Email<input required type="email" autoComplete="email" value={email} onChange={(event) => setEmail(event.target.value)} /></label>
               <label className="field">Password<input required type="password" minLength={8} autoComplete="current-password" value={password} onChange={(event) => setPassword(event.target.value)} /></label>
@@ -1027,6 +1220,16 @@ export function DxicaApp({
           )}
         </Sheet>
       )}
+      <Sheet open={lookOpen && lookCard !== null} className="looking" from={look?.from} label={lookCard ? val(lookCard, "title") : "Card"} onClose={() => setLookOpen(false)}>
+        {lookCard && (
+          <CardPreview
+            card={previewOf(lookCard)}
+            at={lookAt}
+            total={visible.length}
+            onStep={(by) => setLook((prev) => prev && { ...prev, id: visible[(lookAt + by + visible.length) % visible.length]!.id })}
+          />
+        )}
+      </Sheet>
       {published?.showBadge && <a className="made" href={published.appUrl ?? "/"}>Made with DXICA</a>}
       {published?.report && <a className="report" href={`/remove?page=${encodeURIComponent(published.page.handle ?? "")}`}>Report</a>}
     </>
@@ -1036,10 +1239,42 @@ export function DxicaApp({
     pushHistory();
     setCards((prev) => prev.map((card) => (card.id === id ? { ...card, edit: { ...card.edit, [key]: value } } : card)));
   }
+  function trashCard(id: string) {
+    pushHistory();
+    setCards((prev) => prev.map((card) => (card.id === id ? { ...card, trashed: true, fresh: false, pending: false } : card)));
+    setSelected(null);
+    setToast({ id });
+  }
+  function restoreCard(id: string) {
+    pushHistory();
+    setCards((prev) => prev.map((card) => (card.id === id ? { ...card, trashed: false } : card)));
+  }
+  /** Aims at where cards are going to be, not at where they are mid-glide, so the page does not flicker between two orders. */
+  function moveOver(id: string, at: { x: number; y: number }) {
+    const stage = stageRef.current?.getBoundingClientRect();
+    if (!stage || performance.now() - lastMove.current < 90) return;
+    const x = at.x - stage.left;
+    const y = at.y - stage.top;
+    let best = "";
+    let near = 140;
+    for (const tile of tilesRef.current) {
+      if (tile.hidden || !tile.to) continue;
+      const away = Math.hypot(Math.max(0, Math.abs(x - tile.to.x) - tile.to.w / 2), Math.max(0, Math.abs(y - tile.to.y) - tile.to.h / 2));
+      if (away < near) {
+        near = away;
+        best = tile.id;
+      }
+    }
+    if (!best || best === id) return;
+    lastMove.current = performance.now();
+    orderTouched.current = true;
+    setCards((prev) => moveTo(prev, id, best));
+  }
   function moveCard(id: string, dir: number) {
     pushHistory();
+    orderTouched.current = true;
     setCards((prev) => {
-      const vis = prev.filter((card) => !card.hidden);
+      const vis = prev.filter(isOn);
       const i = vis.findIndex((card) => card.id === id);
       const swap = vis[i + dir];
       if (!swap) return prev;
@@ -1082,7 +1317,7 @@ export function DxicaApp({
   }
 }
 
-const SHEET_LABEL: Record<SheetName, string> = { publish: "Publish", upgrade: "Upgrade", billing: "Self-updating", link: "Add a link", image: "Add an image" };
+const SHEET_LABEL: Record<SheetName, string> = { publish: "Publish", upgrade: "Upgrade", billing: "Self-updating", link: "Add a link", image: "Add an image", new: "New cards", trash: "Deleted cards" };
 
 function Range({ label, value, min, max, step = 1, onChange }: { label: string; value: number; min: number; max: number; step?: number; onChange: (value: number) => void }) {
   return (
@@ -1106,7 +1341,9 @@ function Seg({ label, value, options, onChange }: { label: string; value: string
   );
 }
 
-function relative(iso: string) {
-  const hours = Math.max(1, Math.round((Date.now() - new Date(iso).getTime()) / 3600000));
-  return hours === 1 ? "1 hour ago" : `${hours} hours ago`;
+const dayOf = (date: Date) => (date.getTime() <= Date.now() && Date.now() - date.getTime() < 3600_000 ? "just now" : date.toLocaleDateString(undefined, { month: "long", day: "numeric" }));
+
+function timesOf(bundle?: Bundle) {
+  const page = bundle?.page;
+  return { createdAt: page?.createdAt ?? null, lastRefreshAt: page?.lastRefreshAt ?? null, lastManualSearchAt: page?.lastManualSearchAt ?? null, nextRefreshAt: page?.nextRefreshAt ?? null };
 }

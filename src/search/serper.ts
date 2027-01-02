@@ -32,8 +32,9 @@ async function serper<T>(path: string, q: string, key: string, signal: AbortSign
   return (await response.json()) as T;
 }
 
-export async function serperImages(q: string, key: string, signal: AbortSignal, large = false): Promise<FoundCard[]> {
-  const data = await serper<{ images?: SerperImage[] }>("images", q, key, signal, large ? { tbs: "isz:l" } : undefined);
+export async function serperImages(q: string, key: string, signal: AbortSignal, large = false, since = ""): Promise<FoundCard[]> {
+  const tbs = [large ? "isz:l" : "", since].filter(Boolean).join(",");
+  const data = await serper<{ images?: SerperImage[] }>("images", q, key, signal, tbs ? { tbs } : undefined);
   return (data.images ?? []).slice(0, LIMITS.keywordImageFetch).map((row, index) => ({
     sourceType: "serper-images",
     externalId: row.imageUrl ?? row.link ?? `${q}:${index}`,
@@ -49,8 +50,8 @@ export async function serperImages(q: string, key: string, signal: AbortSignal, 
   })).filter((card) => card.url && card.img);
 }
 
-export async function serperNews(q: string, key: string, signal: AbortSignal): Promise<FoundCard[]> {
-  const data = await serper<{ news?: SerperNews[] }>("news", q, key, signal);
+export async function serperNews(q: string, key: string, signal: AbortSignal, since = ""): Promise<FoundCard[]> {
+  const data = await serper<{ news?: SerperNews[] }>("news", q, key, signal, since ? { tbs: since } : undefined);
   return (data.news ?? []).map((row, index) => ({
     sourceType: "serper-news",
     externalId: row.link ?? `${q}:news:${index}`,
@@ -64,8 +65,8 @@ export async function serperNews(q: string, key: string, signal: AbortSignal): P
   })).filter((card) => card.url);
 }
 
-export async function serperVideos(q: string, key: string, signal: AbortSignal): Promise<FoundCard[]> {
-  const data = await serper<{ videos?: SerperVideo[] }>("videos", q, key, signal);
+export async function serperVideos(q: string, key: string, signal: AbortSignal, since = ""): Promise<FoundCard[]> {
+  const data = await serper<{ videos?: SerperVideo[] }>("videos", q, key, signal, since ? { tbs: since } : undefined);
   return (data.videos ?? []).map((row, index) => ({
     sourceType: "serper-videos",
     externalId: row.link ?? `${q}:video:${index}`,
@@ -79,8 +80,8 @@ export async function serperVideos(q: string, key: string, signal: AbortSignal):
   })).filter((card) => card.url);
 }
 
-export async function serperWeb(q: string, key: string, signal: AbortSignal): Promise<FoundCard[]> {
-  const data = await serper<{ organic?: SerperWeb[] }>("search", q, key, signal);
+export async function serperWeb(q: string, key: string, signal: AbortSignal, since = ""): Promise<FoundCard[]> {
+  const data = await serper<{ organic?: SerperWeb[] }>("search", q, key, signal, since ? { tbs: since } : undefined);
   return (data.organic ?? []).map((row, index) => ({
     sourceType: "serper-web",
     externalId: row.link ?? `${q}:web:${index}`,

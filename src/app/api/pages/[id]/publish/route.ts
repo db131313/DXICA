@@ -7,6 +7,7 @@ import { boot } from "@/server/boot";
 import { claimDraft, getOwnedPage } from "@/server/dal/pages";
 import { requireDb } from "@/server/db/holder";
 import { pages } from "@/server/db/schema";
+import { paidPlan } from "@/server/services/billing";
 import { getSessionUser, readDraftToken } from "@/server/owner";
 import { sha256 } from "@/server/ids";
 import { hitLimit } from "@/server/rate-limit";
@@ -35,7 +36,7 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
   if (taken && taken.id !== id) return NextResponse.json({ error: "That name is taken." }, { status: 409 });
   await db
     .update(pages)
-    .set({ handle: parsed.data.handle, status: "published", ownerUserId: session.userId, draftTokenHash: null, updatedAt: new Date() })
+    .set({ handle: parsed.data.handle, status: "published", plan: await paidPlan(session.userId), ownerUserId: session.userId, draftTokenHash: null, updatedAt: new Date() })
     .where(eq(pages.id, id));
   revalidatePath(`/${parsed.data.handle}`);
   return NextResponse.json({ handle: parsed.data.handle, url: `/${parsed.data.handle}` });
