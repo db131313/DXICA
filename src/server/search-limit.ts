@@ -13,8 +13,8 @@ export const SEARCH_LIMIT_MESSAGES: Record<SearchLimitKind, string> = {
   "serper-credits": "Serper is out of credits.",
 };
 
-export function searchBudgetKeys(owner: Owner): { hourly: string; daily: string | null } {
-  if (owner.kind === "user") return { hourly: `search-owner:${owner.userId}`, daily: null };
+export function searchBudgetKeys(owner: Owner): { hourly: string; daily: string } {
+  if (owner.kind === "user") return { hourly: `search-owner:${owner.userId}`, daily: `search-owner-day:${owner.userId}` };
   return { hourly: `search-owner:${owner.tokenHash}`, daily: "search-anonymous-day" };
 }
 
@@ -45,8 +45,7 @@ export async function takeSearchBudget(owner: Owner): Promise<{ ok: true } | { o
     const hourly = await hitLimit(keys.hourly, hourlyCap, 3600_000);
     if (!hourly.ok) return { ok: false, limit: "hourly", error: SEARCH_LIMIT_MESSAGES.hourly };
   }
-  if (!keys.daily) return { ok: true };
-  const dailyCap = local ? LIMITS.anonymousDailySearchCapLocal : LIMITS.anonymousDailySearchCap;
+  const dailyCap = owner.kind === "user" ? (local ? LIMITS.signedInDailySearchCapLocal : LIMITS.signedInDailySearchCap) : local ? LIMITS.anonymousDailySearchCapLocal : LIMITS.anonymousDailySearchCap;
   if (dailyCap <= 0) return { ok: true };
   const daily = await hitLimit(keys.daily, dailyCap, 86400_000);
   if (!daily.ok) return { ok: false, limit: "daily", error: SEARCH_LIMIT_MESSAGES.daily };

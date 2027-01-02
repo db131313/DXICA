@@ -141,12 +141,12 @@ export async function searchBluesky(actor: string, signal: AbortSignal): Promise
   let handle = actor.replace(/^@/, "");
   if (!handle.includes(".")) handle += ".bsky.social";
   const data = await getJson<{
-    feed?: { post?: { uri?: string; author?: { did?: string; handle?: string }; record?: { text?: string }; embed?: Record<string, unknown> } }[];
+    feed?: { reason?: unknown; post?: { uri?: string; author?: { did?: string; handle?: string }; record?: { text?: string; createdAt?: string }; embed?: Record<string, unknown> } }[];
   }>(`https://public.api.bsky.app/xrpc/app.bsky.feed.getAuthorFeed?limit=60&filter=posts_no_replies&actor=${encodeURIComponent(handle)}`, signal);
   const cards: FoundCard[] = [];
   for (const row of data.feed ?? []) {
     const post = row.post;
-    if (!post?.uri || !post.author?.did) continue;
+    if (row.reason || !post?.uri || !post.author?.did) continue; // A reason means someone else's post, shared again.
     const embed = (post.embed ?? {}) as {
       images?: { thumb?: string; fullsize?: string; aspectRatio?: { width: number; height: number } }[];
       media?: { images?: { thumb?: string; fullsize?: string; aspectRatio?: { width: number; height: number } }[]; external?: { thumb?: string; title?: string } };
@@ -160,6 +160,7 @@ export async function searchBluesky(actor: string, signal: AbortSignal): Promise
       url: link,
       title: post.record?.text || "Post",
       by: `@${post.author.handle ?? handle}`,
+      publishedAt: post.record?.createdAt,
     };
     if (media.images?.length) {
       for (const image of media.images) {
@@ -297,9 +298,12 @@ export async function searchFeed(feedUrl: string, signal: AbortSignal): Promise<
     const img = block.match(/<media:content[^>]+url=["']([^"']+)["']/i)?.[1]
       ?? block.match(/<media:thumbnail[^>]+url=["']([^"']+)["']/i)?.[1]
       ?? block.match(/<enclosure[^>]+url=["']([^"']+)["'][^>]+type=["']image\//i)?.[1]
+      ?? block.match(/(?:<|&lt;)img[^>]+?src=(?:["']|&quot;)([^"'&]+)/i)?.[1]
       ?? "";
     const absLink = link ? new URL(link, fetched.url).toString() : fetched.url;
     const absImg = img ? new URL(img, fetched.url).toString() : "";
+    const date = block.match(/<(?:pubDate|published|updated|dc:date)[^>]*>([^<]+)</i)?.[1];
+    const made = date ? new Date(date.trim()) : null;
     return {
       sourceType: "rss",
       externalId: absLink || `${feedUrl}:${index}`,
@@ -310,16 +314,18 @@ export async function searchFeed(feedUrl: string, signal: AbortSignal): Promise<
       img: absImg,
       thumb: absImg,
       ar: 1.6,
+      publishedAt: made && !Number.isNaN(made.getTime()) ? made.toISOString() : undefined,
     };
   }).filter((card) => card.url);
 }
 
 export async function searchMastodonAccount(handle: string, signal: AbortSignal): Promise<FoundCard[]> {
-  const acct = handle.includes("@") ? handle : `${handle}@mastodon.social`;
-  const lookup = await getJson<{ id?: string }>(`https://mastodon.social/api/v1/accounts/lookup?acct=${encodeURIComponent(acct)}`, signal);
+  // Ask the server the account lives on. Others only know some of its posts.
+  const [acct = handle, server = "mastodon.social"] = handle.split("@");
+  const lookup = await getJson<{ id?: string }>(`https://${server}/api/v1/accounts/lookup?acct=${encodeURIComponent(acct)}`, signal);
   if (!lookup.id) return [];
-  const statuses = await getJson<{ id?: string; url?: string; content?: string; account?: { acct?: string }; media_attachments?: { preview_url?: string; url?: string; meta?: { original?: { width?: number; height?: number } } }[] }[]>(
-    `https://mastodon.social/api/v1/accounts/${lookup.id}/statuses?limit=24&exclude_replies=true`,
+  const statuses = await getJson<{ id?: string; url?: string; created_at?: string; content?: string; account?: { acct?: string }; media_attachments?: { preview_url?: string; url?: string; meta?: { original?: { width?: number; height?: number } } }[] }[]>(
+    `https://${server}/api/v1/accounts/${lookup.id}/statuses?limit=24&exclude_replies=true&exclude_reblogs=true`,
     signal,
   );
   return statuses.map((status) => {
@@ -334,6 +340,7 @@ export async function searchMastodonAccount(handle: string, signal: AbortSignal)
       img: media?.url ?? media?.preview_url ?? "",
       thumb: media?.preview_url ?? media?.url ?? "",
       ar: media?.meta?.original?.width && media.meta.original.height ? media.meta.original.width / media.meta.original.height : 1,
+      publishedAt: status.created_at,
     };
   }).filter((card) => card.url);
 }

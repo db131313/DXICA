@@ -3,21 +3,18 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import sharp from "sharp";
-import { IMAGE_QUALITY, isYoutubePlaceholder, longSide, metaImageUrls, storeImageVariants, youtubeId, youtubeThumbUrls } from "./images";
+import { IMAGE_QUALITY, isYoutubePlaceholder, longSide, metaImageUrls, storeImageVariants, youtubeId, prepareCardImage } from "./images";
 import { mapPool } from "./pool";
 import { searchCacheKey, SEARCH_CACHE_VERSION } from "./run";
 
 process.env.DXICA_DATA_DIR = mkdtempSync(path.join(tmpdir(), "dxica-images-"));
 
 describe("image candidates", () => {
-  it("reads YouTube ids and tries the largest stills first", () => {
+  it("reads YouTube ids and shows the still from YouTube instead of copying it", async () => {
     expect(youtubeId("https://www.youtube.com/watch?v=dQw4w9wgxcQ")).toBe("dQw4w9wgxcQ");
     expect(youtubeId("https://youtu.be/dQw4w9wgxcQ")).toBe("dQw4w9wgxcQ");
-    expect(youtubeThumbUrls("abc")).toEqual([
-      "https://i.ytimg.com/vi/abc/maxresdefault.jpg",
-      "https://i.ytimg.com/vi/abc/sddefault.jpg",
-      "https://i.ytimg.com/vi/abc/hqdefault.jpg",
-    ]);
+    const card = { sourceType: "serper-videos", externalId: "a", kind: "video" as const, url: "https://youtu.be/dQw4w9wgxcQ", title: "", by: "", img: "https://encrypted-tbn0.gstatic.com/a", thumb: "", ar: 1 };
+    expect((await prepareCardImage(card, AbortSignal.timeout(1000))).card).toMatchObject({ img: "https://i.ytimg.com/vi/dQw4w9wgxcQ/maxresdefault.jpg", thumb: "https://i.ytimg.com/vi/dQw4w9wgxcQ/hqdefault.jpg" });
     expect(isYoutubePlaceholder(120, 90, "https://i.ytimg.com/vi/abc/maxresdefault.jpg")).toBe(true);
     expect(isYoutubePlaceholder(1280, 720)).toBe(false);
   });
@@ -82,7 +79,7 @@ describe("fetch pool and cache", () => {
   });
 
   it("changes the cache key so old low-resolution results are not reused", () => {
-    expect(SEARCH_CACHE_VERSION).toBe("hires-webp-v7");
+    expect(SEARCH_CACHE_VERSION).toBe("hires-webp-v8");
     expect(searchCacheKey("cj hendry")).not.toBe(searchCacheKey("cj hendry", "instagram"));
   });
 });

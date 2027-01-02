@@ -22,6 +22,10 @@ export type FoundCard = {
   srcset?: string;
   placeholder?: string;
   variants?: ImageVariant[];
+  /** ISO date of the post, when the source says. */
+  publishedAt?: string;
+  /** The page's account (`sources.id`) this card belongs to. */
+  sourceId?: string;
 };
 
 export type SourceReport = {
@@ -34,6 +38,6 @@ export type SourceReport = {
 
 export type SearchKeys = {
   serper?: string;
-  apify?: string;
   github?: string;
+  youtube?: string;
 };

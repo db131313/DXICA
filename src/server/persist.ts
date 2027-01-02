@@ -16,7 +16,7 @@ export async function clearCards(pageId: string, forgetDeleted: boolean) {
 }
 
 /** Saves search results and returns how many cards were added. A refresh adds only a few, in front, and marks them as new. */
-export async function saveFoundCards(pageId: string, cards: FoundCard[], mode: "replace" | "refresh", options: { ask?: boolean } = {}): Promise<number> {
+export async function saveFoundCards(pageId: string, cards: FoundCard[], mode: "replace" | "refresh", options: { ask?: boolean; /** The owner just asked for these, so they are not "new" and there is no limit. */ asked?: boolean } = {}): Promise<number> {
   const db = requireDb();
   const existing = await db.select().from(items).where(eq(items.pageId, pageId));
   const byKey = new Map(existing.map((row) => [`${row.sourceType}:${row.externalId}`, row]));
@@ -49,6 +49,8 @@ export async function saveFoundCards(pageId: string, cards: FoundCard[], mode: "
           media: card.img
             ? [{ type: "image", url: card.img, srcset: card.srcset, placeholder: card.placeholder, variants: card.variants }]
             : current.media,
+          sourceId: card.sourceId ?? current.sourceId,
+          ...(card.sourceType === "youtube" && card.kind === "video" ? { raw: { readAt: now.toISOString() } } : {}),
           updatedAt: now,
         })
         .where(eq(items.id, current.id));
@@ -56,21 +58,24 @@ export async function saveFoundCards(pageId: string, cards: FoundCard[], mode: "
     }
     const address = addressOf(card.sourceType, card.kind, card.url);
     if (address && addresses.has(address)) continue;
-    if (refresh && added >= LIMITS.newCardsPerUpdate) continue;
+    if (refresh && !options.asked && added >= LIMITS.newCardsPerUpdate) continue;
     if (refresh && address) addresses.add(address);
     const externalId = card.externalId || newId("ext");
     const id = newId("item");
     await db.insert(items).values({
       id,
       pageId,
+      sourceId: card.sourceId,
       sourceType: card.sourceType,
       externalId,
       kind: card.kind,
+      raw: card.sourceType === "youtube" && card.kind === "video" ? { readAt: now.toISOString() } : null,
       url: card.url,
       canonicalUrl: card.url,
       title: card.title,
       text: card.text,
       author: card.by,
+      publishedAt: card.publishedAt ? new Date(card.publishedAt) : null,
       media: card.img ? [{ type: "image", url: card.img, srcset: card.srcset, placeholder: card.placeholder, variants: card.variants }] : [],
       imageUrl: card.img,
       thumbUrl: card.thumb,
@@ -78,9 +83,9 @@ export async function saveFoundCards(pageId: string, cards: FoundCard[], mode: "
       imageHeight: card.height,
       aspect: card.ar || 1,
       hidden: false,
-      sortOrder: refresh ? first - LIMITS.newCardsPerUpdate + added : order++,
-      arrivedAt: refresh ? now : null,
-      pendingApproval: refresh && Boolean(options.ask),
+      sortOrder: refresh ? first - Math.max(LIMITS.newCardsPerUpdate, cards.length) + added : order++,
+      arrivedAt: refresh && !options.asked ? now : null,
+      pendingApproval: refresh && !options.asked && Boolean(options.ask),
       createdAt: now,
       updatedAt: now,
     });

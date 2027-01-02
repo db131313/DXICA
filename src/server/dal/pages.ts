@@ -25,7 +25,7 @@ export async function getPageBundle(pageId: string, owner: Owner) {
   };
 }
 
-export async function createDraftPage(input: { query: string; platform?: string; owner: Owner }) {
+export async function createDraftPage(input: { query: string; title?: string; platform?: string; owner: Owner }) {
   const db = requireDb();
   const now = new Date();
   const id = newId("page");
@@ -35,7 +35,7 @@ export async function createDraftPage(input: { query: string; platform?: string;
     draftTokenHash: input.owner.kind === "draft" ? input.owner.tokenHash : null,
     keywords: input.query,
     query: input.query,
-    pageTitle: input.query,
+    pageTitle: input.title ?? input.query,
     profile: { platform: input.platform ?? "" }, // Updates look at the same network as the first search.
     kind: "search",
     status: "draft",

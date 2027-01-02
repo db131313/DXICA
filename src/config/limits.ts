@@ -8,10 +8,17 @@ export const LIMITS = {
   anonymousDailySearchCap: 200,
   /** 0 turns the daily cap off. */
   anonymousDailySearchCapLocal: 0,
-  paidSearchesPerDay: 200,
-  monthlyBudgetUsd: 50,
-  serperCallUsd: 0.001,
-  apifyRunUsd: 0.05,
+  /** Searches one signed-in person may start in a day. */
+  signedInDailySearchCap: 40,
+  /** 0 turns the daily cap off. */
+  signedInDailySearchCapLocal: 0,
+  /** The most searches may cost in a calendar month. SCRAPE_MONTHLY_BUDGET_USD overrides it. */
+  monthlyBudgetUsd: 10,
+  /** Price of one Serper credit in the smallest pack. A request for up to 10 results costs one credit, and up to 100 costs two. */
+  serperCreditUsd: 0.001,
+  /** Newest posts read from one account. */
+  accountPosts: 12,
+  accountsPerPage: 11,
   uploadMaxBytes: 5 * 1024 * 1024,
   unclaimedDraftDays: 7,
   fetchTimeoutMs: 12_000,

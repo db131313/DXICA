@@ -1,7 +1,9 @@
 import { after, NextResponse } from "next/server";
 import { z } from "zod";
+import { accountLabel, type Account } from "@/config/accounts";
 import { boot } from "@/server/boot";
 import { createDraftPage, getOwnedPage, latestDraftFor } from "@/server/dal/pages";
+import { accountsOf, readAccounts, setAccounts } from "@/server/dal/accounts";
 import { ensureDraftToken, getSessionUser } from "@/server/owner";
 import { sha256 } from "@/server/ids";
 import { takeSearchBudget } from "@/server/search-limit";
@@ -23,8 +25,12 @@ async function startSearch(pageId: string, query: string, platform: string | und
   after(() => searchPage(pageId, query, platform, runId));
 }
 
+/** What the page is called until its owner names it. */
+const nameOf = (q: string, accounts: Account[]) => q || (accounts[0] ? accountLabel(accounts[0]) : "");
+
 const bodySchema = z.object({
-  q: z.string().trim().min(1).max(300),
+  q: z.string().trim().max(300).default(""),
+  accounts: z.array(z.object({ platform: z.string().max(40), handle: z.string().max(300) })).max(LIMITS.accountsPerPage).optional(),
   platform: z.string().max(40).optional(),
   pageId: z.string().optional(),
 });
@@ -33,6 +39,10 @@ export async function POST(request: Request) {
   await boot();
   const parsed = bodySchema.safeParse(await request.json());
   if (!parsed.success) return NextResponse.json({ error: "Type anything, or an @handle." }, { status: 400 });
+  const asked = readAccounts(parsed.data.accounts ?? []);
+  if (asked.error) return NextResponse.json({ error: asked.error }, { status: 400 });
+  const empty = () => NextResponse.json({ error: "Type anything, or an @handle." }, { status: 400 });
+  if (!parsed.data.q && !asked.accounts.length && !parsed.data.pageId) return empty();
   const user = await getSessionUser();
   const token = user ? null : await ensureDraftToken();
   const owner = user
@@ -47,6 +57,7 @@ export async function POST(request: Request) {
   if (pageId) {
     const page = await getOwnedPage(pageId, owner);
     if (!page) return NextResponse.json({ error: "Page not found." }, { status: 404 });
+    if (!parsed.data.q && !(parsed.data.accounts ? asked.accounts : await accountsOf(pageId)).length) return empty();
     if (page.status === "published" && page.plan !== "pro") {
       const last = page.lastManualSearchAt?.getTime() ?? 0;
       if (Date.now() - last < 86400_000 / LIMITS.freeManualSearchPerDay) {
@@ -54,6 +65,7 @@ export async function POST(request: Request) {
       }
     }
     const run = prepareSearchRun(pageId);
+    if (parsed.data.accounts) await setAccounts(pageId, asked.accounts);
     await clearCards(pageId, changed(page.query, parsed.data.q));
     await requireDb()
       .update(pages)
@@ -66,15 +78,17 @@ export async function POST(request: Request) {
     if (existing && existing.status === "draft") {
       pageId = existing.id;
       const run = prepareSearchRun(pageId);
+      await setAccounts(pageId, asked.accounts); // A new search from home is a new page, so it does not keep the old accounts.
       await clearCards(pageId, changed(existing.query, parsed.data.q));
       await requireDb()
         .update(pages)
-        .set({ query: parsed.data.q, keywords: parsed.data.q, profile: { platform: parsed.data.platform ?? "" }, pageTitle: parsed.data.q, updatedAt: new Date() })
+        .set({ query: parsed.data.q, keywords: parsed.data.q, profile: { platform: parsed.data.platform ?? "" }, pageTitle: nameOf(parsed.data.q, asked.accounts), updatedAt: new Date() })
         .where(eq(pages.id, pageId));
       await startSearch(pageId, parsed.data.q, parsed.data.platform, run.id);
       return NextResponse.json({ pageId });
     } else {
-      pageId = (await createDraftPage({ query: parsed.data.q, platform: parsed.data.platform, owner })).pageId;
+      pageId = (await createDraftPage({ query: parsed.data.q, title: nameOf(parsed.data.q, asked.accounts), platform: parsed.data.platform, owner })).pageId;
+      await setAccounts(pageId, asked.accounts);
     }
   }
 

@@ -1,5 +1,6 @@
 import { eq } from "drizzle-orm";
-import { runSearch } from "@/search/run";
+import { searchEverything, type AccountResult, type PageAccount } from "@/search/everything";
+import { accountsOf, saveAccountResults } from "./dal/accounts";
 import { SEARCH_LIMIT_MESSAGES } from "./search-limit";
 import { GOOGLE_OFF } from "@/search/run";
 import { requireDb } from "./db/holder";
@@ -76,21 +77,32 @@ const showing = (row: typeof items.$inferSelect) => !row.hidden && !row.trashedA
  * Looks for cards that are new since the last time. Nothing on the page changes until the search has ended,
  * and nothing already there is moved, restyled or removed. Returns false when no source answered, so it can be tried again.
  */
-export async function refreshPage(pageId: string, query: string, options: { platform?: string; since?: string; ask?: boolean; runId?: string } = {}): Promise<boolean> {
+export async function refreshPage(pageId: string, query: string, options: { platform?: string; since?: string; ask?: boolean; runId?: string; /** Only these accounts, which the owner just added. */ added?: PageAccount[] } = {}): Promise<boolean> {
   const run = options.runId !== undefined && isCurrent(pageId, options.runId) ? pageRuns().get(pageId)! : prepareSearchRun(pageId);
   if (options.runId !== run.id) await claimSearchRun(pageId, run.id);
   let cards: FoundCard[] = [];
   let answered = false;
+  let note = "";
+  const results: AccountResult[] = [];
   try {
-    for await (const event of runSearch(query, { platform: options.platform, skipCache: true, since: options.since, signal: run.controller.signal })) {
+    for await (const event of searchEverything(query, options.added ?? (await accountsOf(pageId)), { platform: options.platform, skipCache: !options.added, since: options.since, signal: run.controller.signal })) {
       if (!(await stillCurrent(pageId, run.id))) return false;
       if (event.type === "cards") cards = event.cards;
-      if (event.type === "done") answered = event.reports.some((report) => report.ok);
+      if (event.type === "account") results.push(event.result);
+      if (event.type === "done") {
+        answered = event.reports.some((report) => report.ok);
+        note = event.note ?? "";
+      }
     }
     answered ||= cards.length > 0;
     return await withPageLock(pageId, async () => {
       if (!(await stillCurrent(pageId, run.id))) return false;
-      const added = await saveFoundCards(pageId, cards, "refresh", { ask: options.ask });
+      const added = await saveFoundCards(pageId, cards, "refresh", { ask: options.ask, asked: Boolean(options.added) });
+      await saveAccountResults(results);
+      if (options.added) {
+        await setSearchState(pageId, "done", [added ? `${added} ${added === 1 ? "card" : "cards"} added.` : "", note].filter(Boolean).join(" ") || "Nothing new found.");
+        return answered;
+      }
       await setSearchState(pageId, answered ? "done" : "error", !answered ? "The update could not reach any source." : added ? `${added} new ${added === 1 ? "card" : "cards"}` : "Nothing new this time");
       if (answered) await requireDb().update(pages).set({ lastRefreshAt: new Date(), nextRefreshAt: null }).where(eq(pages.id, pageId));
       return answered;
@@ -119,7 +131,7 @@ export async function searchPage(pageId: string, query: string, platform?: strin
     let count = 0;
     let googleNote = "";
     let finished = false;
-    for await (const event of runSearch(query, { platform, signal: run.controller.signal })) {
+    for await (const event of searchEverything(query, (await accountsOf(pageId)).map((account) => ({ ...account, since: undefined })), { platform, signal: run.controller.signal })) {
       if (!(await stillCurrent(pageId, run.id)) || run.controller.signal.aborted) return;
       if (event.type === "cards") {
         await withPageLock(pageId, async () => {
@@ -132,6 +144,8 @@ export async function searchPage(pageId: string, query: string, platform?: strin
           count = rows.filter(showing).length;
           await setSearchState(pageId, "running", googleNote ? `${count} results. ${googleNote}` : `${count} results`);
         });
+      } else if (event.type === "account") {
+        await saveAccountResults([event.result]);
       } else if (event.type === "status") {
         if (event.message.includes("Google search is off:")) googleNote = event.message.replace(/^Searching\.\s*/, "");
         await withPageLock(pageId, async () => {
@@ -151,8 +165,8 @@ export async function searchPage(pageId: string, query: string, platform?: strin
             : "";
           const message = count
             ? `${count} results${event.note ? `. ${event.note}` : failed.length ? `. ${failed.join(" and ")} did not answer.` : ""}`
-            : blocked
-              ? blocked
+            : blocked || (event.note && event.reports.some((report) => !report.ok && report.error && event.note!.includes(report.error)))
+              ? event.note!
               : failed.length
                 ? `Could not reach ${failed.join(" or ")}. Check your connection and try again.`
                 : "Nothing found. Try other words, or an @handle.";

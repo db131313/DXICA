@@ -1,9 +1,10 @@
 import { LIMITS } from "@/config/limits";
+import { offLimits } from "@/config/networks";
 import { env } from "@/server/env";
 import { onNetlify } from "@/server/platform";
-import { monthlyBudgetUsd } from "@/server/env";
+import { BUDGET_ERROR, budgetLeft } from "@/server/spend";
 import { requireDb } from "@/server/db/holder";
-import { scrapeRuns, searchCache } from "@/server/db/schema";
+import { searchCache } from "@/server/db/schema";
 import { newId, sha256 } from "@/server/ids";
 import { eq } from "drizzle-orm";
 import {
@@ -19,23 +20,24 @@ import {
   searchWikimedia,
   searchWikipediaImages,
 } from "./keyless";
-import { apifyInstagram, apifyTiktok, apifyX } from "./apify";
+import { AccountError, copyPictures, linkCard, lookAtAccount } from "./accounts";
+import { accountKey, accountLabel, platformOf, readAccount, type Account } from "@/config/accounts";
 import { mixCards, rankGoogleCards } from "./dedupe";
 import { enrichCardImage, prepareCardImage } from "./images";
 import { GOOD_IMAGE_TARGET, MIN_IMAGE_LONG, largeFilterLooksReal, rankImageCards, reportedLong, splitSoftPreviews } from "./image-rank";
 import { mapPool } from "./pool";
 import { parseQuery, type ParsedPart } from "./query";
 import { keepRelevantCards } from "./relevance";
-import { SEARCH_LIMIT_MESSAGES } from "@/server/search-limit";
-import { accountQuery, belongsToAccount, SERPER_CREDITS_ERROR, serperImages, serperNews, serperVideos, serperWeb } from "./serper";
+import { SERPER_CREDITS_ERROR, serperImages, serperNews, serperVideos, serperWeb } from "./serper";
 import type { FoundCard, SearchKeys, SourceReport } from "./types";
+import { youtubeChannelVideos } from "./youtube";
 
 export type SearchEvent =
   | { type: "status"; message: string }
   | { type: "cards"; cards: FoundCard[]; source: string }
   | { type: "done"; reports: SourceReport[]; note?: string };
 
-export const SEARCH_CACHE_VERSION = "hires-webp-v7";
+export const SEARCH_CACHE_VERSION = "hires-webp-v8";
 
 export const GOOGLE_OFF = {
   missing: "Google search is off: Serper key missing",
@@ -49,25 +51,16 @@ export function searchCacheKey(query: string, platform?: string): string {
 }
 
 function keys(): SearchKeys {
-  return { serper: env().SERPER_API_KEY, apify: env().APIFY_TOKEN, github: env().GITHUB_TOKEN };
+  return { serper: env().SERPER_API_KEY, github: env().GITHUB_TOKEN, youtube: env().YOUTUBE_API_KEY };
 }
 
-async function budgetAllowsPaid(): Promise<boolean> {
-  const db = requireDb();
-  const start = new Date();
-  start.setUTCDate(1);
-  start.setUTCHours(0, 0, 0, 0);
-  const rows = await db.select().from(scrapeRuns);
-  const spent = rows.filter((row) => row.startedAt >= start).reduce((sum, row) => sum + (row.costUsd ?? 0), 0);
-  return spent < monthlyBudgetUsd();
-}
-
-async function cached(query: string, platform?: string): Promise<FoundCard[] | null> {
+/** Saved results. Once the budget is used up, old ones are better than none. */
+async function cached(query: string, platform?: string, anyAge = false): Promise<FoundCard[] | null> {
   const db = requireDb();
   const hash = searchCacheKey(query, platform);
   const [row] = await db.select().from(searchCache).where(eq(searchCache.queryHash, hash));
   if (!row) return null;
-  if (Date.now() - row.createdAt.getTime() > LIMITS.searchCacheHours * 3600_000) return null;
+  if (!anyAge && Date.now() - row.createdAt.getTime() > LIMITS.searchCacheHours * 3600_000) return null;
   return Array.isArray(row.results) ? (row.results as FoundCard[]) : null;
 }
 
@@ -78,6 +71,28 @@ async function writeCache(query: string, cards: FoundCard[], platform?: string) 
     .insert(searchCache)
     .values({ id: newId("cache"), queryHash: hash, results: cards, createdAt: new Date() })
     .onConflictDoUpdate({ target: searchCache.queryHash, set: { results: cards, createdAt: new Date() } });
+}
+
+/**
+ * One account's cards with their pictures copied, ready to save. Never throws: a network that fails must not stop the others.
+ * A first look is kept for a few hours. YouTube's rules limit how long its data may be kept, so that is not saved here.
+ */
+export async function accountLook(account: Account, options: { signal: AbortSignal; since?: Date; /** Skips the saved copy. */ fresh?: boolean }): Promise<{ cards: FoundCard[]; error: string }> {
+  const cacheKey = `account ${accountKey(account)}`;
+  const label = platformOf(account.platform)?.label ?? account.platform;
+  const keep = Boolean(platformOf(account.platform)?.posts) && account.platform !== "youtube";
+  try {
+    const hit = !keep || options.since || options.fresh ? null : await cached(cacheKey);
+    if (hit?.length) return { cards: hit, error: "" };
+    const look = await lookAtAccount(account, { keys: keys(), signal: options.signal, since: options.since });
+    const cards = await copyPictures(look.cards, options.signal);
+    if (keep && !options.since && cards.length && !options.signal.aborted) await writeCache(cacheKey, cards);
+    return { cards, error: look.note ?? "" };
+  } catch (error) {
+    if (error instanceof AccountError) return { cards: [], error: error.message };
+    console.error(`DXICA: ${label} ${accountLabel(account)} skipped: ${error instanceof Error ? error.message : "failed"}`);
+    return { cards: [], error: `${label} did not answer. Try again later.` };
+  }
 }
 
 /** Large enough to show before we have made our own copies. Google's small previews never are. */
@@ -161,9 +176,11 @@ function freeKeywordJobs(query: string, signal: AbortSignal): SourceJob[] {
   ];
 }
 
-async function jobsForPart(part: ParsedPart, platform: string | undefined, signal: AbortSignal, k: SearchKeys, paid: boolean, since?: string): Promise<{ jobs: SourceJob[]; note?: string; background?: SourceJob[] }> {
+async function jobsForPart(part: ParsedPart, platform: string | undefined, signal: AbortSignal, k: SearchKeys, fresh?: boolean): Promise<{ jobs: SourceJob[]; note?: string }> {
   if (part.type === "keyword") return { jobs: [] };
   if (part.type === "url") {
+    const network = offLimits(part.value);
+    if (network) return { jobs: [{ name: network, run: async () => [linkCard("web", part.value, `${network} post`)] }] };
     if (/\.(rss|xml|atom)(\?|$)/i.test(part.value) || /\/feed\/?$/i.test(part.value)) {
       return { jobs: [{ name: "RSS", run: () => searchFeed(part.value, signal) }] };
     }
@@ -172,31 +189,29 @@ async function jobsForPart(part: ParsedPart, platform: string | undefined, signa
   const handle = part.value.replace(/^@/, "");
   const chosen = part.type === "profile" ? part.platform : platform;
   const jobs: SourceJob[] = [];
-  const background: SourceJob[] = [];
   let note: string | undefined;
   if (!chosen || chosen === "bluesky") jobs.push({ name: "Bluesky", run: () => searchBluesky(handle, signal) });
   if (!chosen || chosen === "github") jobs.push({ name: "GitHub", run: () => searchGithubUser(handle, signal, k.github) });
   if (!chosen || chosen === "mastodon") jobs.push({ name: "Mastodon", run: () => searchMastodonAccount(handle, signal) });
-  if (chosen && ["instagram", "tiktok", "x", "youtube", "pinterest", "reddit"].includes(chosen)) {
-    if (k.apify && paid && (chosen === "instagram" || chosen === "tiktok" || chosen === "x")) {
-      background.push({
-        name: "Apify",
-        run: () => (chosen === "instagram" ? apifyInstagram(handle, k.apify!, signal) : chosen === "tiktok" ? apifyTiktok(handle, k.apify!, signal) : apifyX(handle, k.apify!, signal)),
-      });
-    } else if (k.serper && paid) {
+  if (chosen && ["instagram", "tiktok", "x", "youtube", "pinterest"].includes(chosen)) {
+    const account = readAccount(chosen, handle).account;
+    if (account) {
       jobs.push({
-        name: "Serper account",
-        run: async () => (await serperImages(accountQuery(chosen, handle), k.serper!, signal, false, since)).filter((card) => belongsToAccount(card, chosen, handle)),
+        name: platformOf(chosen)?.label ?? chosen,
+        run: async () => {
+          const look = await accountLook(account, { signal, fresh });
+          if (look.error && !look.cards.length) throw new Error(look.error);
+          return look.cards;
+        },
       });
-      if (!k.apify) note = "Showing posts Google has found. The newest may be missing.";
-    } else if (!k.serper) {
-      note = GOOGLE_OFF.missing;
+      if (!platformOf(chosen)?.posts) note = `${platformOf(chosen)?.label} does not let other sites read posts by name, so this links to the profile.`;
     }
   }
-  return { jobs, note, background };
+  return { jobs, note };
 }
 
-function combineSignal(signal?: AbortSignal): AbortSignal {
+/** Ends a search before the server would be cut off. */
+export function searchSignal(signal?: AbortSignal): AbortSignal {
   const timeout = AbortSignal.timeout(onNetlify() ? LIMITS.searchTimeoutNetlifyMs : LIMITS.searchTimeoutMs);
   if (!signal) return timeout;
   return AbortSignal.any([timeout, signal]);
@@ -247,9 +262,8 @@ async function runJobs(
         if (finished.result.error) {
           console.error(`DXICA: ${finished.result.name} skipped: ${finished.result.error}`);
           reports.push({ name: finished.result.name, ok: false, count: 0, error: finished.result.error });
-          if (finished.result.error === SERPER_CREDITS_ERROR && !notes.includes(GOOGLE_OFF.credits)) {
-            notes.push(GOOGLE_OFF.credits);
-          }
+          const off = finished.result.error === SERPER_CREDITS_ERROR ? GOOGLE_OFF.credits : finished.result.error === BUDGET_ERROR ? GOOGLE_OFF.budget : "";
+          if (off && !notes.includes(off)) notes.push(off);
           continue;
         }
         batchAt.set(finished.index, collected.length);
@@ -279,19 +293,18 @@ async function runJobs(
 
 export async function* runSearch(query: string, options: { platform?: string; skipCache?: boolean; signal?: AbortSignal; /** Google date filter, such as "qdr:w". Only newer results come back. */ since?: string } = {}): AsyncGenerator<SearchEvent> {
   const parsed = parseQuery(query);
-  const signal = combineSignal(options.signal);
+  const signal = searchSignal(options.signal);
   const k = keys();
-  const paid = await budgetAllowsPaid();
+  const paid = await budgetLeft();
   const notes: string[] = [];
   const keywordPart = parsed.parts.find((part) => part.type === "keyword");
   const keywordQuery = keywordPart?.value ?? "";
   const serperUsable = Boolean(k.serper && paid);
   let googleOff = googleOffReason(k, paid);
   if (googleOff) notes.push(googleOff);
-  if (!paid && k.apify && !notes.includes(SEARCH_LIMIT_MESSAGES.monthly)) notes.push(SEARCH_LIMIT_MESSAGES.monthly);
 
   if (!options.skipCache) {
-    const hit = await cached(query, options.platform);
+    const hit = await cached(query, options.platform, Boolean(k.serper) && !paid);
     if (hit?.length) {
       yield { type: "cards", cards: hit, source: "cache" };
       yield { type: "done", reports: [{ name: "cache", ok: true, count: hit.length }] };
@@ -304,14 +317,12 @@ export async function* runSearch(query: string, options: { platform?: string; sk
   const collected: FoundCard[][] = [];
   // A newer search stops this one. Running out of time does not: whatever is ready stays and gets saved.
   const stopped = () => Boolean(options.signal?.aborted);
-  const background: SourceJob[] = [];
   let usedGoogle = Boolean(serperUsable && keywordQuery);
   let serperAttempted = false;
   let serperSucceeded = false;
   let serperCredits = false;
 
   if (!k.serper) reports.push({ name: "Serper", ok: false, count: 0, missingKey: "SERPER_API_KEY" });
-  if (!k.apify) reports.push({ name: "Apify", ok: false, count: 0, missingKey: "APIFY_TOKEN" });
 
   const rank = () => (usedGoogle ? rankGoogleCards(collected.flat()) : mixCards(collected));
 
@@ -320,15 +331,17 @@ export async function* runSearch(query: string, options: { platform?: string; sk
     if (serperUsable) {
       planned.push(...serperKeywordJobs(keywordQuery, signal, k.serper!, options.since));
       serperAttempted = true;
+    } else if (options.since && k.serper) {
+      // An update of a Google page waits for the next budget instead of filling the page with other sources.
+      reports.push({ name: "Google", ok: false, count: 0, error: BUDGET_ERROR });
     } else {
       planned.push(...freeKeywordJobs(keywordQuery, signal));
     }
   }
   for (const part of parsed.parts) {
     if (part.type === "keyword") continue;
-    const plan = await jobsForPart(part, options.platform, signal, k, paid, options.since);
+    const plan = await jobsForPart(part, options.platform, signal, k, options.skipCache);
     planned.push(...plan.jobs);
-    if (plan.background) background.push(...plan.background);
     if (plan.note && !notes.includes(plan.note)) notes.push(plan.note);
   }
 
@@ -355,7 +368,7 @@ export async function* runSearch(query: string, options: { platform?: string; sk
       usedGoogle = true;
     } else {
       usedGoogle = false;
-      googleOff = serperCredits ? GOOGLE_OFF.credits : GOOGLE_OFF.failed;
+      googleOff = serperCredits ? GOOGLE_OFF.credits : serperReports.some((report) => report.error === BUDGET_ERROR) ? GOOGLE_OFF.budget : GOOGLE_OFF.failed;
       if (!notes.includes(googleOff)) notes.push(googleOff);
       yield { type: "status", message: `Searching. ${googleOff}` };
       const fallback = freeKeywordJobs(keywordQuery, signal);
@@ -377,39 +390,9 @@ export async function* runSearch(query: string, options: { platform?: string; sk
     }
   }
 
-  if (background.length) {
-    yield { type: "status", message: "Looking up the newest posts" };
-    for (const job of background) {
-      try {
-        const cards = await job.run();
-        const ready = await prepareCards(cards, signal);
-        collected.push(ready);
-        reports.push({ name: job.name, ok: true, count: ready.length });
-        yield { type: "cards", cards: usedGoogle ? rankGoogleCards(collected.flat()) : mixCards(collected), source: job.name };
-      } catch (error) {
-        const message = error instanceof Error ? error.message : "failed";
-        console.error(`DXICA: ${job.name} skipped: ${message}`);
-        reports.push({ name: job.name, ok: false, count: 0, error: message });
-        if (message === SERPER_CREDITS_ERROR && !notes.includes(GOOGLE_OFF.credits)) {
-          notes.push(GOOGLE_OFF.credits);
-        }
-      }
-    }
-  }
-
   if (stopped()) return;
   const finalCards = usedGoogle ? rankGoogleCards(collected.flat()) : mixCards(collected);
   if (usedGoogle && finalCards.length && !options.since) await writeCache(query, finalCards, options.platform);
-  if (k.serper && paid && serperAttempted) {
-    await requireDb().insert(scrapeRuns).values({
-      id: newId("run"),
-      status: "ok",
-      costUsd: LIMITS.serperCallUsd,
-      itemsFound: finalCards.length,
-      startedAt: new Date(),
-      finishedAt: new Date(),
-    });
-  }
   yield { type: "done", reports, note: notes.join(" ") || undefined };
 }
 
@@ -427,8 +410,8 @@ export async function probeSources(): Promise<SourceReport[]> {
   ];
   if (k.serper) checks.push({ name: "Serper", run: () => serperImages("ocean", k.serper!, signal) });
   else checks.push({ name: "Serper", missing: "SERPER_API_KEY", run: async () => [] });
-  if (k.apify) checks.push({ name: "Apify", run: () => apifyInstagram("instagram", k.apify!, signal) });
-  else checks.push({ name: "Apify", missing: "APIFY_TOKEN", run: async () => [] });
+  if (k.youtube) checks.push({ name: "YouTube", run: () => youtubeChannelVideos("YouTube", k.youtube!, signal) });
+  else checks.push({ name: "YouTube", missing: "YOUTUBE_API_KEY", run: async () => [] });
 
   const reports: SourceReport[] = [];
   for (const check of checks) {

@@ -1,11 +1,13 @@
 import { and, eq, isNull, lte } from "drizzle-orm";
 import { LIMITS } from "@/config/limits";
 import { googleSince, nextUpdateAt } from "@/config/schedule";
+import { accountsOf, pagesWithAccounts } from "./dal/accounts";
 import { requireDb } from "./db/holder";
 import { domains, pages } from "./db/schema";
 import { allowLocalServices, jobSecret } from "./env";
 import { onNetlify } from "./platform";
 import { refreshPage } from "./run-search";
+import { renewYoutubeCards } from "./youtube-cards";
 import { expireGracePeriods } from "./services/billing";
 import { checkDomain } from "./services/domains";
 
@@ -23,6 +25,7 @@ export function startLocalScheduler() {
 export async function runHousekeeping() {
   await deleteOldDrafts();
   await expireGracePeriods();
+  await renewYoutubeCards().catch((error) => console.error("DXICA: could not renew YouTube cards", error));
   const pending = await requireDb().select().from(domains);
   for (const row of pending) {
     if (row.status !== "live") await checkDomain(row.id).catch((error) => console.error("DXICA: domain check failed", error));
@@ -39,9 +42,10 @@ export async function runDueJobs() {
 
 export async function listDuePages(now = Date.now()) {
   const rows = await requireDb().select().from(pages).where(and(eq(pages.status, "published"), eq(pages.plan, "pro")));
+  const withAccounts = await pagesWithAccounts();
   return rows.filter((page) => {
     const next = nextUpdateAt(page);
-    return Boolean(next && next.getTime() <= now && (page.query || page.keywords));
+    return Boolean(next && next.getTime() <= now && (page.query || page.keywords || withAccounts.has(page.id)));
   });
 }
 
@@ -54,7 +58,7 @@ export async function refreshPublishedPage(pageId: string, options: { now?: bool
   const [page] = await db.select().from(pages).where(eq(pages.id, pageId));
   if (!page || page.plan !== "pro" || page.status !== "published") return { skipped: true };
   const query = page.query || page.keywords;
-  if (!query) return { skipped: true };
+  if (!query && !(await accountsOf(pageId)).length) return { skipped: true };
   const next = nextUpdateAt(page);
   if (!options.now && (!next || next.getTime() > Date.now())) return { skipped: true };
   const claimed = await db

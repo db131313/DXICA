@@ -27,7 +27,7 @@ npm run build
 |---|---|---|
 | none | | Public image, news and profile sources |
 | `SERPER_API_KEY` | https://serper.dev | Google images, news, videos and web results |
-| `APIFY_TOKEN` | https://console.apify.com/account/integrations | Newest Instagram, TikTok and X posts |
+| `YOUTUBE_API_KEY` | https://console.cloud.google.com/apis/library/youtube.googleapis.com | Free. Videos of a YouTube channel by name. Without it, a channel is only linked to |
 | `GITHUB_TOKEN` | https://github.com/settings/tokens | Higher GitHub rate limit |
 | `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, `STRIPE_PRICE_MONTHLY`, `STRIPE_PRICE_YEARLY` | https://dashboard.stripe.com | Pro checkout and the customer portal |
 | `NETLIFY_AUTH_TOKEN`, `NETLIFY_SITE_ID` | Netlify user settings and site configuration | Add a customer's domain as a site alias |
@@ -35,6 +35,10 @@ npm run build
 | `ADMIN_EMAIL` | Your address | Receives reports and can open `/admin/reports` |
 | `BETTER_AUTH_SECRET` | `openssl rand -base64 32` | Signs sessions |
 | `JOB_SECRET` | A long random string | Protects `/api/jobs` |
+
+Instagram, TikTok, X, Facebook, Threads and Pinterest do not allow automated reading, so their accounts become a card that links to the profile, and the server refuses to open their addresses (`src/config/networks.ts`). One post can be added by its link and plays in the network's own player.
+
+Serper may cost at most $10 a calendar month. Every request is counted before it is sent (`src/server/spend.ts`). Once the budget is used up, the site keeps working with saved results and free sources. Change it with `SCRAPE_MONTHLY_BUDGET_USD`, or `LIMITS.monthlyBudgetUsd` in `src/config/limits.ts`.
 
 Copy `.env.example` to `.env.local` and fill in only the keys you have. Locally, Upgrade switches the plan without Stripe. That switch cannot run when `NODE_ENV` is `production`.
 

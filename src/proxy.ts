@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
+import { EMBED_HOSTS } from "@/config/networks";
 import { isAppHost } from "@/server/hosts";
 
 const APP_PREFIXES = ["/api/", "/edit/", "/settings", "/sign-in", "/admin", "/terms", "/privacy", "/remove", "/_next/"];
@@ -17,6 +18,7 @@ export function proxy(request: NextRequest) {
     "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
     "font-src 'self' https://fonts.gstatic.com",
     "img-src 'self' data: blob: https:",
+    `frame-src 'self' ${EMBED_HOSTS.join(" ")}`,
     "connect-src 'self'",
     "base-uri 'self'",
     "form-action 'self'",

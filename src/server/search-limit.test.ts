@@ -15,14 +15,15 @@ describe("search budget", () => {
   it("keeps a signed-in search on the account", () => {
     expect(searchBudgetKeys({ kind: "user", userId: "user-1", email: "a@example.com" })).toEqual({
       hourly: "search-owner:user-1",
-      daily: null,
+      daily: "search-owner-day:user-1",
     });
   });
 
   it("keeps the cache, monthly budget, and raises the production hourly limit", () => {
     expect(LIMITS.searchesPerHour).toBe(20);
     expect(LIMITS.searchCacheHours).toBe(6);
-    expect(LIMITS.monthlyBudgetUsd).toBe(50);
+    expect(LIMITS.monthlyBudgetUsd).toBe(10);
+    expect(LIMITS.signedInDailySearchCap).toBe(40);
     expect(LIMITS.searchesPerHourLocal).toBe(0);
     expect(LIMITS.anonymousDailySearchCap).toBe(200);
     expect(LIMITS.anonymousDailySearchCapLocal).toBe(0);
