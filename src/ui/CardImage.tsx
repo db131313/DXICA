@@ -88,17 +88,22 @@ export function CardImage({
       const next = pickVariant(list, needed.device, loadedLong.current);
       if (!next.url) return;
       if (longSide(next) && longSide(next) < loadedLong.current) return;
-      await new Promise<void>((resolve, reject) => {
+      const get = (url: string) => new Promise<number>((resolve, reject) => {
         const image = new Image();
         image.referrerPolicy = "no-referrer";
-        image.onload = () => resolve();
+        image.onload = () => resolve(image.naturalWidth);
         image.onerror = () => reject(new Error("image failed"));
-        image.src = next.url;
+        image.src = url;
       });
+      let url = next.url;
+      const smaller = url.startsWith("https://i.ytimg.com/") ? url.replace("maxresdefault", "hqdefault") : url;
+      // YouTube answers with a tiny grey picture when a video has no large still.
+      if (smaller === url) await get(url);
+      else if ((await get(url).catch(() => 0)) <= 120) await get((url = smaller));
       if (stopped) return;
       loadedLong.current = Math.max(loadedLong.current, longSide(next) || needed.device);
       setKeptWidth(loadedLong.current);
-      setCurrent(next.url);
+      setCurrent(url);
       setReady(true);
     };
 
@@ -144,7 +149,7 @@ export function CardImage({
         <img
           alt={alt}
           src={current}
-          srcSet={keptSrcset || srcset}
+          srcSet={list.some((item) => item.url === current) ? keptSrcset || srcset : undefined}
           sizes={sizes}
           draggable={false}
           referrerPolicy="no-referrer"

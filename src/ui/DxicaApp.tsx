@@ -6,8 +6,11 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { BGS, BG_FX, CARD_KEYS, MORE_FONTS, TEXT_KEYS, TONES, cardCss, defaultDesign, fontStack, sanitizeDesign, type LayoutId, type PageDesign } from "@/styles/registry";
 import type { Hero } from "@/styles/hero";
 import { HANDLE_PLATFORMS } from "@/search/query";
+import { MAIN_PLATFORMS, PLATFORMS, accountKey, platformOf, type Account } from "@/config/accounts";
+import { embedOf } from "@/config/networks";
 import { EVERY_NAME, EVERY_SHORT, isRefreshEvery, nextUpdateAt, type RefreshEvery } from "@/config/schedule";
 import { cardsFromBundle, designFromBundle, isOn, keepLocal, keepOrder, moveTo, swapCards, type Bundle, type EditorCard } from "./cards";
+import { Accounts } from "./Accounts";
 import { Backdrop, FX_NAMES } from "./Backdrop";
 import { Range, Seg } from "./controls";
 import { PageHero } from "./PageHero";
@@ -38,7 +41,7 @@ type Tile = EditorCard & {
 };
 
 type Section = null | "layout" | "background" | "style" | "hero";
-type SheetName = "publish" | "upgrade" | "billing" | "link" | "image" | "new" | "trash";
+type SheetName = "publish" | "upgrade" | "billing" | "link" | "image" | "new" | "trash" | "accounts";
 const ALL_LOOKS = [...LOOKS.map(([id, look]) => [id, { ...look, fx: "", hue: 265 }] as const), ...MORE_LOOKS, ...EXTRA_LOOKS];
 const BACK_ICON = "M2 3h20v18H2zM4 5v9l5-5 5 5 3-3 3 3V5zM15 7h2v2h-2z";
 
@@ -125,7 +128,7 @@ export function DxicaApp({
   const [, setHistory] = useState<{ design: PageDesign; cards: EditorCard[] }[]>([]);
   const [, setFuture] = useState<{ design: PageDesign; cards: EditorCard[] }[]>([]);
   const [searching, setSearching] = useState(initial?.page.searchStatus === "running");
-  const [sources, setSources] = useState<{ id: string; input: string; sourceType: string }[]>(initial?.sources ?? []);
+  const [sources, setSources] = useState<NonNullable<Bundle["sources"]>>(initial?.sources ?? []);
   const [continueDraft, setContinueDraft] = useState<{ id: string; query: string } | null>(null);
   const [pollGen, setPollGen] = useState(0);
   const dirtyRef = useRef(true);
@@ -165,6 +168,7 @@ export function DxicaApp({
   }, [cards]);
 
   const visible = cards.filter(isOn);
+  const accounts = sources.filter((source) => platformOf(source.sourceType)).map((source) => ({ platform: source.sourceType, handle: source.handle, error: source.lastError ?? "" }));
   const fresh = cards.filter((card) => card.fresh && !card.trashed && !card.hidden);
   const trashed = cards.filter((card) => card.trashed);
   const selectedCard = cards.find((card) => card.id === selected) ?? null;
@@ -224,7 +228,7 @@ export function DxicaApp({
         if (cancelled) return;
         setNews(data.news ?? null);
         if (!data.draft?.page) return;
-        const last = data.draft.page.query || data.draft.page.keywords;
+        const last = data.draft.page.query || data.draft.page.keywords || data.draft.page.pageTitle;
         if (!last && !data.draft.items.length) return;
         setContinueDraft({ id: data.draft.page.id, query: last || "saved page" });
       })
@@ -490,9 +494,9 @@ export function DxicaApp({
     return () => window.removeEventListener("keydown", onKey);
   });
 
-  async function search(nextQuery = query, nextPlatform = platform) {
+  async function search(nextQuery = query, nextPlatform = platform, nextAccounts?: Account[]) {
     const q = nextQuery.trim();
-    if (!q) return;
+    if (!q && !(nextAccounts ?? accounts).length) return;
     const seq = ++searchSeq.current;
     setPollGen(seq);
     setOn(true);
@@ -505,7 +509,7 @@ export function DxicaApp({
     const res = await fetch("/api/search", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ q, platform: nextPlatform, pageId: pageId || undefined }),
+      body: JSON.stringify({ q, platform: nextPlatform, pageId: pageId || undefined, accounts: nextAccounts }),
     });
     const data = (await res.json()) as { pageId?: string; error?: string };
     if (seq !== searchSeq.current) return;
@@ -521,6 +525,39 @@ export function DxicaApp({
     }
   }
 
+  /** From home this starts a page. On a page it changes the accounts and leaves every other card alone. */
+  async function saveAccounts(next: Account[]) {
+    setError("");
+    if (!pageIdRef.current) {
+      setSheet(null);
+      await search(query, platform, next);
+      return;
+    }
+    const before = accounts.map(accountKey).sort().join();
+    if (before === next.map(accountKey).sort().join()) {
+      setSheet(null);
+      return;
+    }
+    setBusy(true);
+    const res = await persist(designRef.current, cardsRef.current, touched, searching)
+      .then(() => fetch(`/api/pages/${pageIdRef.current}/accounts`, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ accounts: next }) }))
+      .catch(() => null);
+    setBusy(false);
+    const bundle = (await res?.json().catch(() => null)) as (Bundle & { error?: string }) | null;
+    if (!res?.ok || !bundle?.items) {
+      setError(bundle?.error ?? "That did not go through. Try again.");
+      return;
+    }
+    setCards(cardsFromBundle(bundle));
+    setSources(bundle.sources ?? []);
+    setSheet(null);
+    if (bundle.page.searchStatus === "running") {
+      setStatus("Looking at your accounts");
+      setPollGen(++searchSeq.current);
+      setSearching(true);
+    }
+  }
+
   async function goHome() {
     searchSeq.current += 1;
     if (pageIdRef.current && !published) {
@@ -530,6 +567,7 @@ export function DxicaApp({
     setCards([]);
     setSelected(null);
     setPageId("");
+    setSources([]);
     setPlatform(undefined);
     setOn(false);
     setSearching(false);
@@ -804,8 +842,19 @@ export function DxicaApp({
               value={query}
               onChange={(event) => setQuery(event.target.value)}
             />
+            {on && (
+              <button id="accountsBtn" type="button" aria-label={accounts.length ? `Your accounts, ${accounts.length} added` : "Your accounts"} title="Your accounts" onClick={() => openSheet("accounts")}>
+                @{accounts.length > 0 && <b>{accounts.length}</b>}
+              </button>
+            )}
             <button id="go" type="submit">Generate</button>
           </form>
+          {!on && (
+            <button id="start-accounts" type="button" onClick={() => openSheet("accounts")}>
+              <span aria-hidden="true">{PLATFORMS.slice(0, MAIN_PLATFORMS).map((row) => <Favicon key={row.id} host={row.host} className="look-fav" />)}</span>
+              Use my accounts
+            </button>
+          )}
           {!on && continueDraft && (
             <Link id="continue" href={`/edit/${continueDraft.id}`}>
               Continue: {continueDraft.query}
@@ -1181,7 +1230,9 @@ export function DxicaApp({
               <button className="wide" type="button" onClick={() => openSheet("image")}>Add an image card</button>
               <div>
                 <p className="more">Sources</p>
-                {sources.length ? sources.map((source) => <p key={source.id}>{source.input || source.sourceType}</p>) : <p>{query}</p>}
+                {query && <p>{query}</p>}
+                {sources.filter((source) => platformOf(source.sourceType)).map((source) => <p key={source.id}>{platformOf(source.sourceType)!.label} {source.input}</p>)}
+                <button className="wide" type="button" onClick={() => openSheet("accounts")}>Your accounts</button>
                 <button className="wide" type="button" onClick={() => void search()}>Search these sources again</button>
               </div>
               {trashed.length > 0 && <button className="wide" type="button" onClick={() => openSheet("trash")}>Deleted cards ({trashed.length})</button>}
@@ -1253,6 +1304,9 @@ export function DxicaApp({
               }}
             />
           )}
+          {lastSheet === "accounts" && (
+            <Accounts onAddPost={() => openSheet("link")} key={`${sheet === "accounts"} ${accounts.map(accountKey).join()}`} accounts={accounts} onHome={!on} busy={busy} error={error} updating={plan !== "free" && every !== "off"} onSave={(next) => void saveAccounts(next)} />
+          )}
           {lastSheet === "trash" && <Trash cards={trashed} onRestore={restoreCard} />}
           {lastSheet === "publish" && (
             <form onSubmit={(event) => { event.preventDefault(); void publish(); }}>
@@ -1269,6 +1323,7 @@ export function DxicaApp({
           {(lastSheet === "link" || lastSheet === "image") && (
             <form onSubmit={(event) => { event.preventDefault(); void addCard(lastSheet); }}>
               <h2>{lastSheet === "link" ? "Add a link" : "Add an image"}</h2>
+              {lastSheet === "link" && <p>Any page, or one Instagram, TikTok, X, Facebook or YouTube post.</p>}
               <label className="field">{lastSheet === "link" ? "Link" : "Image link"}<input required type="url" pattern="https?://.+" placeholder="https://" value={newUrl} onChange={(event) => setNewUrl(event.target.value)} /></label>
               <label className="field">Title<input value={newTitle} onChange={(event) => setNewTitle(event.target.value)} /></label>
               {error && <p className="err" role="alert">{error}</p>}
@@ -1356,7 +1411,8 @@ export function DxicaApp({
   }
   async function addCard(kind: "link" | "image") {
     const url = newUrl.trim();
-    const title = newTitle.trim() || url;
+    const post = kind === "link" && embedOf(url);
+    const title = newTitle.trim() || (post ? `${post.network} ${post.network === "YouTube" || post.network === "TikTok" ? "video" : "post"}` : url);
     if (!pageIdRef.current || !/^https?:\/\//.test(url)) return;
     setBusy(true);
     pushHistory();
@@ -1378,7 +1434,7 @@ export function DxicaApp({
   }
 }
 
-const SHEET_LABEL: Record<SheetName, string> = { publish: "Publish", upgrade: "Upgrade", billing: "Self-updating", link: "Add a link", image: "Add an image", new: "New cards", trash: "Deleted cards" };
+const SHEET_LABEL: Record<SheetName, string> = { publish: "Publish", upgrade: "Upgrade", billing: "Self-updating", link: "Add a link", image: "Add an image", new: "New cards", trash: "Deleted cards", accounts: "Your accounts" };
 
 const dayOf = (date: Date) => (date.getTime() <= Date.now() && Date.now() - date.getTime() < 3600_000 ? "just now" : date.toLocaleDateString(undefined, { month: "long", day: "numeric" }));
 

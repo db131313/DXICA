@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { LIMITS } from "@/config/limits";
 import { originForDomain } from "./hosts";
 import { configuredAppDomain, onNetlify } from "./platform";
 
@@ -23,8 +24,8 @@ const schema = z.object({
   NETLIFY_SITE_NAME: optional,
   SITE_NAME: optional,
   SERPER_API_KEY: optional,
-  APIFY_TOKEN: optional,
   GITHUB_TOKEN: optional,
+  YOUTUBE_API_KEY: optional,
   GOOGLE_CLIENT_ID: optional,
   GOOGLE_CLIENT_SECRET: optional,
   STRIPE_SECRET_KEY: optional,
@@ -123,8 +124,8 @@ export function jobSecret(): string {
 
 export function monthlyBudgetUsd(): number {
   const raw = env().SCRAPE_MONTHLY_BUDGET_USD;
-  const parsed = raw ? Number(raw) : 50;
-  return Number.isFinite(parsed) ? parsed : 50;
+  const parsed = raw ? Number(raw) : LIMITS.monthlyBudgetUsd;
+  return Number.isFinite(parsed) && parsed >= 0 ? parsed : LIMITS.monthlyBudgetUsd;
 }
 
 export function featureFlags() {
@@ -133,7 +134,6 @@ export function featureFlags() {
   const domains = Boolean((env().NETLIFY_AUTH_TOKEN && (env().NETLIFY_SITE_ID || env().SITE_ID)));
   const email = Boolean(env().RESEND_API_KEY);
   const serper = Boolean(env().SERPER_API_KEY);
-  const apify = Boolean(env().APIFY_TOKEN);
   const google = Boolean(env().GOOGLE_CLIENT_ID && env().GOOGLE_CLIENT_SECRET);
 
   if (production) {
@@ -153,7 +153,6 @@ export function featureFlags() {
     domains: domains || allowLocalServices(),
     email,
     serper,
-    apify,
     google,
     localBilling: !stripe && allowLocalServices(),
     localDomains: !domains && allowLocalServices(),

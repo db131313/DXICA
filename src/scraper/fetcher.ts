@@ -2,7 +2,8 @@ import { lookup } from "node:dns/promises";
 import { request as httpRequest } from "node:http";
 import { request as httpsRequest } from "node:https";
 import { LIMITS } from "../config/limits";
-import { assertPublicHttpUrl, isBlockedIp } from "./ssrf";
+import { offLimits } from "../config/networks";
+import { assertPublicHttpUrl as assertPublicAddress, isBlockedIp } from "./ssrf";
 
 const USER_AGENT = "DXICABot/1.0 (https://dxica.local/bot; public page reader)";
 const hostTimes = new Map<string, number>();
@@ -15,6 +16,13 @@ export type Fetched = {
   body: Buffer;
   text: string;
 };
+
+/** Runs before every request and every redirect. */
+function assertPublicHttpUrl(raw: string): URL {
+  const network = offLimits(raw);
+  if (network) throw new Error(`${network} does not allow automated reading.`);
+  return assertPublicAddress(raw);
+}
 
 async function waitForHost(host: string) {
   const last = hostTimes.get(host) ?? 0;

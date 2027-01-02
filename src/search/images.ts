@@ -39,8 +39,9 @@ export function youtubeId(raw: string): string | null {
   }
 }
 
-export function youtubeThumbUrls(id: string): string[] {
-  return ["maxresdefault.jpg", "sddefault.jpg", "hqdefault.jpg"].map((name) => `https://i.ytimg.com/vi/${id}/${name}`);
+/** YouTube's own still, shown from YouTube and never copied. `CardImage` uses the smaller one when there is no large one. */
+export function youtubeStill(id: string): Pick<FoundCard, "img" | "thumb" | "width" | "height" | "ar"> {
+  return { img: `https://i.ytimg.com/vi/${id}/maxresdefault.jpg`, thumb: `https://i.ytimg.com/vi/${id}/hqdefault.jpg`, width: 1280, height: 720, ar: 16 / 9 };
 }
 
 /** YouTube serves a 120×90 grey card when a larger still does not exist. */
@@ -140,8 +141,6 @@ async function considerUrls(
 }
 
 export async function chooseBestImage(card: FoundCard, signal: AbortSignal): Promise<{ image: MeasuredImage | null; thumbOnly: boolean }> {
-  const videoId = youtubeId(card.url);
-  const youtube = videoId ? youtubeThumbUrls(videoId) : [];
   let best: MeasuredImage | null = null;
 
   if (isImageResult(card)) {
@@ -160,7 +159,7 @@ export async function chooseBestImage(card: FoundCard, signal: AbortSignal): Pro
 
   if (isPreviewResult(card)) {
     const pageImages = card.url ? await fetchPageImages(card.url, signal) : [];
-    let step = await considerUrls([...pageImages, ...youtube], best, signal);
+    let step = await considerUrls(pageImages, best, signal);
     best = step.best;
     if (step.done) return { image: best, thumbOnly: false };
     step = await considerUrls([card.img, card.thumb], best, signal);
@@ -171,7 +170,7 @@ export async function chooseBestImage(card: FoundCard, signal: AbortSignal): Pro
   best = step.best;
   if (step.done) return { image: best, thumbOnly: false };
   const pageImages = card.url ? await fetchPageImages(card.url, signal) : [];
-  step = await considerUrls([...pageImages, ...youtube], best, signal);
+  step = await considerUrls(pageImages, best, signal);
   return { image: step.best, thumbOnly: false };
 }
 
@@ -241,7 +240,9 @@ export async function enrichCardImage(card: FoundCard, signal: AbortSignal): Pro
 }
 
 export async function prepareCardImage(card: FoundCard, signal: AbortSignal): Promise<{ card: FoundCard; replace: boolean }> {
-  if (!card.img && !card.thumb && !card.url) return { card, replace: false };
+  if ((!card.img && !card.thumb && !card.url) || card.img.startsWith("/")) return { card, replace: false }; // The second is already our own copy.
+  const video = youtubeId(card.url);
+  if (video) return { card: { ...card, ...youtubeStill(video) }, replace: false };
   const timeout = AbortSignal.any([signal, AbortSignal.timeout(LIMITS.imageFetchTimeoutMs * 3)]);
   try {
     const chosen = await chooseBestImage(card, timeout);

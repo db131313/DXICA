@@ -1,4 +1,6 @@
 import { LIMITS } from "@/config/limits";
+import { offLimits } from "@/config/networks";
+import { paidRequest } from "@/server/spend";
 import type { FoundCard } from "./types";
 
 type SerperImage = { title?: string; imageUrl?: string; imageWidth?: number; imageHeight?: number; thumbnailUrl?: string; domain?: string; link?: string };
@@ -18,18 +20,26 @@ export function serperNum(path: string): number {
 }
 
 async function serper<T>(path: string, q: string, key: string, signal: AbortSignal, extra?: Record<string, string | number>): Promise<T> {
-  const response = await fetch(`https://google.serper.dev/${path}`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json", "User-Agent": "DXICABot/1.0 (https://dxica.local/bot; public page reader)", "X-API-KEY": key },
-    body: JSON.stringify({ q, num: serperNum(path), ...extra }),
-    signal,
+  const num = serperNum(path);
+  return paidRequest("serper", LIMITS.serperCreditUsd * (num > 10 ? 2 : 1), async (settle) => {
+    const response = await fetch(`https://google.serper.dev/${path}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "User-Agent": "DXICABot/1.0 (https://dxica.local/bot; public page reader)", "X-API-KEY": key },
+      body: JSON.stringify({ q, num, ...extra }),
+      signal,
+    });
+    if (!response.ok) {
+      const body = await response.text();
+      if (serperOutOfCredits(response.status, body)) {
+        settle(0);
+        throw new Error(SERPER_CREDITS_ERROR);
+      }
+      throw new Error(`Request failed (${response.status}).`);
+    }
+    const data = (await response.json()) as T & { credits?: number };
+    if (typeof data.credits === "number" && data.credits >= 0) settle(data.credits * LIMITS.serperCreditUsd);
+    return data;
   });
-  if (!response.ok) {
-    const body = await response.text();
-    if (serperOutOfCredits(response.status, body)) throw new Error(SERPER_CREDITS_ERROR);
-    throw new Error(`Request failed (${response.status}).`);
-  }
-  return (await response.json()) as T;
 }
 
 export async function serperImages(q: string, key: string, signal: AbortSignal, large = false, since = ""): Promise<FoundCard[]> {
@@ -47,7 +57,7 @@ export async function serperImages(q: string, key: string, signal: AbortSignal, 
     width: row.imageWidth,
     height: row.imageHeight,
     ar: row.imageWidth && row.imageHeight ? row.imageWidth / row.imageHeight : 1,
-  })).filter((card) => card.url && card.img);
+  })).filter((card) => card.url && card.img && !offLimits(card.img));
 }
 
 export async function serperNews(q: string, key: string, signal: AbortSignal, since = ""): Promise<FoundCard[]> {
@@ -93,27 +103,4 @@ export async function serperWeb(q: string, key: string, signal: AbortSignal, sin
     thumb: "",
     ar: 1,
   })).filter((card) => card.url);
-}
-
-const ACCOUNT_SITES: Record<string, string> = {
-  instagram: "instagram.com",
-  tiktok: "tiktok.com",
-  x: "x.com",
-  youtube: "youtube.com",
-  pinterest: "pinterest.com",
-  reddit: "reddit.com",
-};
-
-export function accountQuery(platform: string, handle: string): string {
-  const site = ACCOUNT_SITES[platform] ?? platform;
-  return `site:${site} "${handle}"`;
-}
-
-export function belongsToAccount(card: FoundCard, platform: string, handle: string): boolean {
-  const needle = handle.replace(/^@/, "").toLowerCase();
-  const hay = `${card.url} ${card.title} ${card.by}`.toLowerCase();
-  if (!hay.includes(needle)) return false;
-  if (platform === "x") return /(?:x|twitter)\.com\//.test(card.url.toLowerCase());
-  const site = ACCOUNT_SITES[platform];
-  return site ? card.url.toLowerCase().includes(site) : true;
 }

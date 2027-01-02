@@ -50,7 +50,7 @@ export type Bundle = {
     lastManualSearchAt: string | null;
     createdAt: string;
   };
-  sources?: { id: string; input: string; sourceType: string }[];
+  sources?: { id: string; input: string; sourceType: string; handle: string; lastError: string | null }[];
   items: {
     id: string;
     title: string | null;

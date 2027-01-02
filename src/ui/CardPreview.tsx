@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef } from "react";
+import { embedOf } from "@/config/networks";
 import type { EditorCard } from "./cards";
 import { Favicon } from "./Favicon";
 import { Icon } from "./CardTools";
@@ -25,19 +26,26 @@ export function CardPreview({ card, at, total, onStep }: { card: PreviewCard; at
   }, []);
   const by = card.by && card.by !== card.host && card.by !== card.text ? card.by : "";
   const link = { href: card.url, target: "_blank", rel: "noopener noreferrer" } as const;
+  const embed = embedOf(card.url);
   return (
     <div className="look" key={card.id}>
-      <a className={`look-pic${card.img ? "" : " none"}`} {...link} tabIndex={-1} aria-hidden="true">
-        {card.img ? (
-          <>
-            <span style={{ backgroundImage: `url("${card.placeholder || card.img}")` }} />
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img alt="" src={card.img} srcSet={card.srcset} sizes="(max-width: 760px) 100vw, 620px" referrerPolicy="no-referrer" />
-          </>
-        ) : (
-          <b>{card.title}</b>
-        )}
-      </a>
+      {embed ? (
+        <div className="look-pic embed">
+          <iframe src={embed.src} title={`${embed.network}: ${card.title}`} loading="lazy" allow="encrypted-media; fullscreen; picture-in-picture" allowFullScreen referrerPolicy="strict-origin-when-cross-origin" />
+        </div>
+      ) : (
+        <a className={`look-pic${card.img ? "" : " none"}`} {...link} tabIndex={-1} aria-hidden="true">
+          {card.img ? (
+            <>
+              <span style={{ backgroundImage: `url("${card.placeholder || card.img}")` }} />
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img alt="" src={card.img} srcSet={card.srcset} sizes="(max-width: 760px) 100vw, 620px" referrerPolicy="no-referrer" />
+            </>
+          ) : (
+            <b>{card.title}</b>
+          )}
+        </a>
+      )}
       <div className="look-text">
         <p className="look-site"><Favicon host={card.host} className="look-fav" />{card.host}</p>
         <h2>{card.title}</h2>

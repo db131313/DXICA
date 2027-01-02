@@ -111,5 +111,4 @@ export const HANDLE_PLATFORMS = [
   { id: "github", label: "GitHub" },
   { id: "mastodon", label: "Mastodon" },
   { id: "pinterest", label: "Pinterest" },
-  { id: "reddit", label: "Reddit" },
 ] as const;

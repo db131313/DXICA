@@ -46,10 +46,17 @@ test("the toolbar deletes a card, Undo brings it back, and a deletion is saved",
   await expect(card).toHaveCount(0);
   await page.locator("#toast").getByRole("button", { name: "Undo" }).click();
   await expect(card).toBeVisible();
-  await page.waitForTimeout(900);
+  // Until the card is back in its place, another one is under the pointer.
+  await expect.poll(async () => Math.hypot((await centre(page, first!)).x - at.x, (await centre(page, first!)).y - at.y), { timeout: 15000 }).toBeLessThan(2);
   await page.mouse.move(at.x + 3, at.y);
+  // The save for Undo can still be on its way, so wait for the one that holds the deletion.
+  const gone = page.waitForResponse((res) => {
+    if (res.request().method() !== "PATCH" || !res.ok()) return false;
+    const sent = res.request().postDataJSON() as { cards?: { id: string; trashed: boolean }[] };
+    return Boolean(sent.cards?.some((row) => row.id === first && row.trashed));
+  });
   await page.locator("#tools").getByRole("button", { name: "Delete card" }).click();
-  await saved(page);
+  await gone;
   const other = await page.context().newPage();
   await other.goto(page.url());
   await expect(other.locator(".tile").first()).toBeVisible();
