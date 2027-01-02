@@ -175,3 +175,10 @@ body.on:not(.d3) .front{touch-action:pan-y}
 .look-step button{width:44px;height:44px;border-radius:50%;display:grid;place-items:center}.look-step button:hover{background:var(--soft);color:var(--ink)}
 @media(max-width:760px){.look{grid-template-columns:1fr;grid-template-rows:minmax(0,52dvh) auto;height:auto;max-height:calc(100dvh - 32px)}.look-text{padding:20px 20px calc(20px + env(safe-area-inset-bottom))}.look-text h2{font-size:20px;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden}.look-more{-webkit-line-clamp:3}.look-text .look-site{margin-bottom:10px}}
 @media(max-width:560px){.sheet.looking{width:100vw}}
+
+/* ---------- Hive: six sided cards ---------- */
+body[data-layout=hive] .front{border-radius:0;clip-path:polygon(50% 0,100% 25%,100% 75%,50% 100%,0 75%,0 25%);box-shadow:none}
+body[data-layout=hive] .tile.sel,body[data-layout=hive] .tile.target{filter:drop-shadow(0 0 2px var(--sel)) drop-shadow(0 0 2px var(--sel)) drop-shadow(0 0 1px var(--sel))}
+body[data-layout=hive] .fav{left:50%;top:9%;translate:-50% 0}body[data-layout=hive] .front[data-tp=start] .fav{top:auto;bottom:9%}
+body[data-layout=hive] .cap>div{padding-inline:16%;text-align:center}body[data-layout=hive] .front[data-tp=end] .cap>div{padding-bottom:22%}body[data-layout=hive] .front[data-tp=start] .cap>div{padding-top:22%}
+body[data-layout=hive] .poster{align-items:center;text-align:center;padding:16%}

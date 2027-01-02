@@ -22,3 +22,4 @@
 - Deleting a card sets `items.trashedAt`. The row stays, so an update or a repeated search does not bring the card back. Searching for other words clears it. Visitors never receive deleted or waiting cards.
 - Card controls are one toolbar drawn on the screen, not on each card, so it stays upright on turning 3D cards. On flat layouts a card is dragged to move it, or held first on a touch screen. In 3D layouts dragging turns the scene, so the move button is dragged and the two cards swap.
 - Site icons come from Google's favicon service. A click opens the source, or a preview first when the owner picks that, for one card or all.
+- Each new layout is a pure function in `layouts-extra.ts`. `EXTRA_DEPTH` must match the distance in its stage transform, because picture sharpness is worked out from it.

@@ -1,5 +1,6 @@
 import type { LayoutId } from "@/styles/registry";
 import type { Place, TileInput } from "./layouts";
+import { EXTRA_SPIN, extraStage } from "./layouts-extra";
 
 /** Ten more 3D layouts. Every one is a pure function of the cards, the screen and the camera. */
 export type MoreOpts = { W: number; H: number; gap: number; t: number; pos: number; yaw: number; pitch: number; mx: number; my: number };
@@ -10,7 +11,7 @@ export const MORE_NAMES: Record<(typeof MORE_IDS)[number], string> = {
   galaxy: "Galaxy", vortex: "Vortex", ribbon: "Ribbon", knot: "Knot", cube: "Cube", gyro: "Gyro", bloom: "Bloom", dome: "Dome", cascade: "Cascade", magnet: "Magnet",
 };
 /** Dragging spins these. Cascade scrolls instead, and Magnet pans. */
-export const SPIN = new Set<LayoutId>(["orbit", "drum", "helix", "swell", "galaxy", "vortex", "ribbon", "knot", "cube", "gyro", "bloom", "dome"]);
+export const SPIN = new Set<LayoutId>(["orbit", "drum", "helix", "swell", "galaxy", "vortex", "ribbon", "knot", "cube", "gyro", "bloom", "dome", ...EXTRA_SPIN]);
 
 const TAU = Math.PI * 2;
 const DEG = 180 / Math.PI;
@@ -251,6 +252,8 @@ export function layoutMore(layout: LayoutId, tiles: TileInput[], { W, H, gap, t,
 /** Where the camera sits. One place for every 3D layout, old and new. */
 export function stageTransform(layout: LayoutId, cam: { yaw: number; pitch: number; t: number; lift: number }, H: number, push: number): string {
   const { yaw, pitch, t, lift } = cam;
+  const extra = extraStage(layout, cam);
+  if (extra !== null) return extra;
   switch (layout) {
     case "swell": return `rotateX(${38 + pitch * 0.4}deg) rotateZ(${-14 + yaw * 0.25}deg)`;
     case "tunnel": return `rotateY(${Math.sin(t * 0.3) * 5}deg)`;
