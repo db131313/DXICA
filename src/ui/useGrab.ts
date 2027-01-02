@@ -32,7 +32,7 @@ export function useGrab(view: RefObject<HTMLElement | null>, cam: RefObject<Cam>
         }
         if (layout === "swell") c.t -= dx * 0.004;
       } else {
-        const step = layout === "deck" ? -dx / 170 : layout === "magnet" ? -dx / 60 : layout === "cascade" ? dy / 90 : (dy - dx) / 90;
+        const step = layout === "deck" || layout === "arc" ? -dx / 170 : layout === "stack" ? (dy - dx) / 170 : layout === "drift" ? dy / 90 : layout === "magnet" ? -dx / 60 : layout === "cascade" ? dy / 90 : (dy - dx) / 90;
         c.target += step;
         c.pos += step;
         c.vy = c.vy * 0.4 + step * f * 0.6;

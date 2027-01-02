@@ -15,6 +15,7 @@ import { Favicon } from "./Favicon";
 import { NewCards, Trash } from "./NewCards";
 import { drawScale, stageDepth } from "./draw-scale";
 import { D3, ICONS, LIVE, LOOKS, NAMES, layoutCards, type Place } from "./layouts";
+import { EXTRA_LOOKS, SNAP } from "./layouts-extra";
 import { MORE_LOOKS, SPIN, stageTransform } from "./layouts-more";
 import { Logo } from "./Logo";
 import { Sheet } from "./Sheet";
@@ -34,7 +35,7 @@ type Tile = EditorCard & {
 
 type Section = null | "layout" | "background" | "style";
 type SheetName = "publish" | "upgrade" | "billing" | "link" | "image" | "new" | "trash";
-const ALL_LOOKS = [...LOOKS.map(([id, look]) => [id, { ...look, fx: "", hue: 265 }] as const), ...MORE_LOOKS];
+const ALL_LOOKS = [...LOOKS.map(([id, look]) => [id, { ...look, fx: "", hue: 265 }] as const), ...MORE_LOOKS, ...EXTRA_LOOKS];
 const BACK_ICON = "M2 3h20v18H2zM4 5v9l5-5 5 5 3-3 3 3V5zM15 7h2v2h-2z";
 
 const roll = (n: number) => Math.floor(Math.random() * n);
@@ -248,6 +249,7 @@ export function DxicaApp({
     document.body.classList.toggle("d3", D3.has(design.layout));
     document.body.classList.toggle("styling", styling);
     document.body.dataset.hover = design.hover;
+    document.body.dataset.layout = design.layout;
     const bg = design.bgImage ? `url("${design.bgImage}") center/cover` : design.bgPattern === "dots" ? `radial-gradient(#8886 1px, transparent 1.5px) 0 0/18px 18px, ${design.bg}`
       : design.bgPattern === "grid" ? `linear-gradient(#8883 1px, transparent 1px) 0 0/32px 32px, linear-gradient(90deg, #8883 1px, transparent 1px) 0 0/32px 32px, ${design.bg}`
       : design.bgPattern === "diagonal" ? `repeating-linear-gradient(45deg, #8882 0 1px, transparent 1px 12px), ${design.bg}`
@@ -313,7 +315,7 @@ export function DxicaApp({
           } else c.target += c.vy;
           c.vy *= 0.95;
           c.vp *= 0.92;
-          if (d.layout === "deck" && Math.abs(c.vy) < 0.02) c.target = Math.round(c.target);
+          if (SNAP.has(d.layout) && Math.abs(c.vy) < 0.02) c.target = Math.round(c.target);
         }
         c.lift = Math.max(-H * 0.7, Math.min(H * 0.7, c.lift));
         c.pos += (c.target - c.pos) * (still ? 1 : 0.12);

@@ -1,4 +1,4 @@
-export const LAYOUTS = ["rows", "grid", "columns", "bento", "orbit", "drum", "helix", "swell", "tunnel", "deck", "galaxy", "vortex", "ribbon", "knot", "cube", "gyro", "bloom", "dome", "cascade", "magnet"] as const;
+export const LAYOUTS = ["rows", "grid", "columns", "bento", "orbit", "drum", "helix", "swell", "tunnel", "deck", "galaxy", "vortex", "ribbon", "knot", "cube", "gyro", "bloom", "dome", "cascade", "magnet", "magazine", "scatter", "hive", "drift", "gallery", "arc", "stack", "saturn", "heart", "fountain", "domino", "burst"] as const;
 export type LayoutId = (typeof LAYOUTS)[number];
 
 export const TONES = {

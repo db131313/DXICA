@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 
-const LAYOUTS_3D = ["Orbit", "Drum", "Helix", "Swell", "Tunnel", "Deck", "Galaxy", "Vortex", "Ribbon", "Knot", "Cube", "Gyro", "Bloom", "Dome", "Cascade", "Magnet"];
+const LAYOUTS_3D = ["Orbit", "Drum", "Helix", "Swell", "Tunnel", "Deck", "Galaxy", "Vortex", "Ribbon", "Knot", "Cube", "Gyro", "Bloom", "Dome", "Cascade", "Magnet", "Drift", "Gallery", "Arc", "Stack", "Saturn", "Heart", "Fountain", "Domino", "Burst"];
 
 async function openResults(page: Page) {
   await page.goto("/");
@@ -36,7 +36,7 @@ test("home shows the logo and one short line", async ({ page }) => {
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Search anything. Make it your page.");
 });
 
-test("dragging a card moves every 3D layout and never opens the link", async ({ page, context }) => {
+for (const part of [0, 1, 2]) test(`dragging a card moves every 3D layout and never opens the link, part ${part + 1}`, async ({ page, context }) => {
   await openResults(page);
   let tabs = 0;
   context.on("page", (tab) => {
@@ -47,7 +47,7 @@ test("dragging a card moves every 3D layout and never opens the link", async ({ 
     const seen = ((window as unknown as { seen: string[] }).seen = []) as string[];
     for (const type of ["dragstart", "pointercancel"]) addEventListener(type, () => seen.push(type), true);
   });
-  for (const layout of LAYOUTS_3D) {
+  for (const layout of LAYOUTS_3D.filter((_, at) => at % 3 === part)) {
     await pick(page, layout);
     const at = await cardPoint(page);
     expect(at, `${layout} shows a card near the middle`).not.toBeNull();

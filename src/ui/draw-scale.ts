@@ -1,4 +1,5 @@
 import type { LayoutId } from "@/styles/registry";
+import { EXTRA_DEPTH } from "./layouts-extra";
 
 /** Matches `perspective` on #view. */
 export const PERSPECTIVE = 1100;
@@ -9,6 +10,8 @@ const MAX_SIDE = 2400;
 
 /** How far each stage is pushed back (or, for the dome, pulled forward) by stageTransform. */
 export function stageDepth(layout: LayoutId, push: number): number {
+  const extra = EXTRA_DEPTH[layout];
+  if (extra !== undefined) return extra;
   switch (layout) {
     case "vortex": return -120;
     case "galaxy": case "bloom": return layout === "galaxy" ? -180 : -200;
