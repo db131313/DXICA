@@ -7,16 +7,20 @@ import { sha256 } from "@/server/ids";
 import { takeSearchBudget } from "@/server/search-limit";
 import { claimSearchRun, prepareSearchRun, searchPage } from "@/server/run-search";
 import { requireDb } from "@/server/db/holder";
-import { items, pages } from "@/server/db/schema";
+import { pages } from "@/server/db/schema";
 import { eq } from "drizzle-orm";
 import { LIMITS } from "@/config/limits";
+import { clearCards } from "@/server/persist";
 
 export const maxDuration = 60;
+
+/** Cards someone deleted stay deleted when the same words are searched again. */
+const changed = (before: string, after: string) => before.trim().toLowerCase() !== after.trim().toLowerCase();
 
 /** after() keeps the server alive until the search ends. Without it Netlify may stop the work once the reply is sent. */
 async function startSearch(pageId: string, query: string, platform: string | undefined, runId: string) {
   await claimSearchRun(pageId, runId);
-  after(() => searchPage(pageId, query, platform, "replace", runId));
+  after(() => searchPage(pageId, query, platform, runId));
 }
 
 const bodySchema = z.object({
@@ -50,10 +54,10 @@ export async function POST(request: Request) {
       }
     }
     const run = prepareSearchRun(pageId);
-    await requireDb().delete(items).where(eq(items.pageId, pageId));
+    await clearCards(pageId, changed(page.query, parsed.data.q));
     await requireDb()
       .update(pages)
-      .set({ query: parsed.data.q, keywords: parsed.data.q, lastManualSearchAt: new Date(), updatedAt: new Date() })
+      .set({ query: parsed.data.q, keywords: parsed.data.q, profile: { platform: parsed.data.platform ?? "" }, lastManualSearchAt: new Date(), updatedAt: new Date() })
       .where(eq(pages.id, pageId));
     await startSearch(pageId, parsed.data.q, parsed.data.platform, run.id);
     return NextResponse.json({ pageId });
@@ -62,15 +66,15 @@ export async function POST(request: Request) {
     if (existing && existing.status === "draft") {
       pageId = existing.id;
       const run = prepareSearchRun(pageId);
-      await requireDb().delete(items).where(eq(items.pageId, pageId));
+      await clearCards(pageId, changed(existing.query, parsed.data.q));
       await requireDb()
         .update(pages)
-        .set({ query: parsed.data.q, keywords: parsed.data.q, pageTitle: parsed.data.q, updatedAt: new Date() })
+        .set({ query: parsed.data.q, keywords: parsed.data.q, profile: { platform: parsed.data.platform ?? "" }, pageTitle: parsed.data.q, updatedAt: new Date() })
         .where(eq(pages.id, pageId));
       await startSearch(pageId, parsed.data.q, parsed.data.platform, run.id);
       return NextResponse.json({ pageId });
     } else {
-      pageId = (await createDraftPage({ query: parsed.data.q, owner })).pageId;
+      pageId = (await createDraftPage({ query: parsed.data.q, platform: parsed.data.platform, owner })).pageId;
     }
   }
 

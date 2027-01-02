@@ -12,7 +12,7 @@ const SLOP = { mouse: 5, touch: 10 };
  * Grab anywhere, cards included. A press becomes a click only if the pointer comes up again without travelling.
  * Once it travels, the scene follows the hand, and the click that the browser sends afterwards is thrown away.
  */
-export function useGrab(view: RefObject<HTMLElement | null>, cam: RefObject<Cam>, layout: LayoutId, is3d: boolean) {
+export function useGrab(view: RefObject<HTMLElement | null>, cam: RefObject<Cam>, layout: LayoutId, is3d: boolean, sortable = false) {
   useEffect(() => {
     const el = view.current;
     if (!el) return;
@@ -41,6 +41,7 @@ export function useGrab(view: RefObject<HTMLElement | null>, cam: RefObject<Cam>
     const down = (event: PointerEvent) => {
       swallow = false;
       if (event.button !== 0 || !event.isPrimary) return;
+      if (!is3d && sortable && (event.target as HTMLElement).closest(".front")) return; // Dragging a card here moves the card. See CardTools.
       if (!is3d && event.pointerType !== "mouse") return; // A finger already scrolls a flat page.
       grab = { id: event.pointerId, x: event.clientX, y: event.clientY, sx: event.clientX, sy: event.clientY, at: event.timeStamp, slop: event.pointerType === "mouse" ? SLOP.mouse : SLOP.touch, on: false };
       cam.current.held = true;
@@ -123,5 +124,5 @@ export function useGrab(view: RefObject<HTMLElement | null>, cam: RefObject<Cam>
       window.removeEventListener("keydown", key);
       document.body.classList.remove("grabbing");
     };
-  }, [view, cam, layout, is3d]);
+  }, [view, cam, layout, is3d, sortable]);
 }

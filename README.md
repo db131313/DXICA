@@ -54,5 +54,5 @@ Scheduled function `due` runs every 15 minutes, lists pages that are due, and st
 - Search anything, including commas, a URL, or an `@handle`. Commas between plain words stay one search. No signup.
 - Style the page while results are still arriving. Layout, Style and Shuffle sit in the dock.
 - Publish after you create an account, pick a name, and confirm you have the right to publish the page. The page is free at `/name`.
-- Free published pages stay as published. The owner can search again once a day. Pro refreshes feeds hourly and other pages daily, and keeps styles, edits and hidden cards.
+- Free published pages stay as published. The owner can search again once a day. Pro looks for new cards every week, every two weeks or every month, as the owner chooses, and keeps styles, edits, order and deleted cards.
 - `/terms`, `/privacy`, `/remove` and settings are the other screens.

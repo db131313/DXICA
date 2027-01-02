@@ -11,6 +11,14 @@ function stripeClient(): Stripe | null {
   return new Stripe(key);
 }
 
+/** A page published after its owner upgraded is Pro as well. */
+export async function paidPlan(userId: string): Promise<"free" | "pro"> {
+  const [sub] = await requireDb().select().from(subscriptions).where(eq(subscriptions.userId, userId));
+  if (!sub) return "free";
+  const inGrace = Boolean(sub.graceEndsAt && sub.graceEndsAt.getTime() > Date.now());
+  return sub.status === "active" || inGrace ? "pro" : "free";
+}
+
 export async function startCheckout(userId: string, interval: "month" | "year"): Promise<{ url: string }> {
   const flags = featureFlags();
   if (!env().STRIPE_SECRET_KEY) {

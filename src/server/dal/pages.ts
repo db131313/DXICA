@@ -1,4 +1,4 @@
-import { and, desc, eq } from "drizzle-orm";
+import { and, count, desc, eq, isNotNull, isNull } from "drizzle-orm";
 import { requireDb } from "../db/holder";
 import { domains, items, pages, sources } from "../db/schema";
 import { newId } from "../ids";
@@ -25,7 +25,7 @@ export async function getPageBundle(pageId: string, owner: Owner) {
   };
 }
 
-export async function createDraftPage(input: { query: string; owner: Owner }) {
+export async function createDraftPage(input: { query: string; platform?: string; owner: Owner }) {
   const db = requireDb();
   const now = new Date();
   const id = newId("page");
@@ -36,6 +36,7 @@ export async function createDraftPage(input: { query: string; owner: Owner }) {
     keywords: input.query,
     query: input.query,
     pageTitle: input.query,
+    profile: { platform: input.platform ?? "" }, // Updates look at the same network as the first search.
     kind: "search",
     status: "draft",
     layout: "rows",
@@ -110,12 +111,29 @@ export async function latestOwnedPage(owner: Owner) {
   return rows.find((page) => ownsPage(page, owner)) ?? null;
 }
 
+/** The signed-in owner's page with the most cards waiting to be looked at, for the link on the home page. */
+export async function newCardsFor(owner: Owner) {
+  if (owner.kind !== "user") return null;
+  const db = requireDb();
+  const rows = await db
+    .select({ id: pages.id, query: pages.query, title: pages.pageTitle, count: count() })
+    .from(items)
+    .innerJoin(pages, eq(items.pageId, pages.id))
+    .where(and(eq(pages.ownerUserId, owner.userId), isNotNull(items.arrivedAt), isNull(items.trashedAt), eq(items.hidden, false)))
+    .groupBy(pages.id)
+    .orderBy(desc(count()))
+    .limit(1);
+  const [row] = rows;
+  return row ? { id: row.id, query: row.title || row.query, count: Number(row.count) } : null;
+}
+
 export async function getPublishedByHandle(handle: string) {
   const db = requireDb();
   const [page] = await db.select().from(pages).where(eq(pages.handle, handle));
   if (!page || page.status !== "published") return null;
   const pageItems = await db.select().from(items).where(eq(items.pageId, page.id));
-  return { page, items: pageItems.sort((a, b) => a.sortOrder - b.sortOrder) };
+  // Visitors only ever receive cards that are on the page. Deleted cards and cards waiting for the owner stay private.
+  return { page, items: pageItems.filter((row) => !row.hidden && !row.trashedAt && !row.pendingApproval).sort((a, b) => a.sortOrder - b.sortOrder) };
 }
 
 export async function getPublishedByDomain(domain: string) {

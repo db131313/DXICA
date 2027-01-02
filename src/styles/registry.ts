@@ -78,9 +78,13 @@ export type PageDesign = {
   mask: string;
   tracking: number;
   leading: number;
+  /** The small icon of the site a card comes from. */
+  icon: "on" | "off";
+  /** What a click on a card does. */
+  open: "link" | "preview";
 };
 
-export const LOOK_KEYS = ["r", "bw", "bc", "tone", "shadow", "opacity", "blend", "tilt", "mask"] as const;
+export const LOOK_KEYS = ["r", "bw", "bc", "tone", "shadow", "opacity", "blend", "tilt", "mask", "icon", "open"] as const;
 export const TEXT_KEYS = ["cap", "parts", "font", "ts", "tw", "tc", "ta", "tp", "tb", "tcase", "tracking", "leading"] as const;
 export const CARD_KEYS = [...LOOK_KEYS, ...TEXT_KEYS];
 
@@ -117,6 +121,8 @@ export function defaultDesign(): PageDesign {
     mask: "none",
     tracking: 0,
     leading: 1.15,
+    icon: "on",
+    open: "link",
   };
 }
 
@@ -157,6 +163,8 @@ export function sanitizeDesign(input: unknown): PageDesign {
   if (typeof raw.bgImage === "string" && (/^https?:\/\//.test(raw.bgImage) || raw.bgImage.startsWith("/api/uploads/"))) next.bgImage = raw.bgImage;
   if (typeof raw.bgPattern === "string" && ["", "dots", "grid", "diagonal"].includes(raw.bgPattern)) next.bgPattern = raw.bgPattern;
   if (typeof raw.hover === "string" && ["zoom", "none", "lift"].includes(raw.hover)) next.hover = raw.hover;
+  if (raw.icon === "on" || raw.icon === "off") next.icon = raw.icon;
+  if (raw.open === "link" || raw.open === "preview") next.open = raw.open;
   if (raw.cap === "never" || raw.cap === "hover" || raw.cap === "always") next.cap = raw.cap;
   if (raw.parts === "both" || raw.parts === "title" || raw.parts === "source") next.parts = raw.parts;
   if (typeof raw.font === "string" && (raw.font in BASE_FONTS || (MORE_FONTS as readonly string[]).includes(raw.font))) next.font = raw.font;

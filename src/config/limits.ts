@@ -35,16 +35,11 @@ export const LIMITS = {
   publishPerHour: 10,
   uploadPerHour: 20,
   reportPerHour: 8,
-  refresh: {
-    free: { feedsHours: null, otherHours: null },
-    pro: { feedsHours: 1, otherHours: 24 },
-  },
+  /** The most cards one scheduled update may add. */
+  newCardsPerUpdate: 20,
+  /** An update that found no working source is tried again after this long. */
+  refreshRetryHours: 24,
+  checkNowPerHour: 1,
 } as const;
 
 export type PlanId = "free" | "pro";
-
-export function refreshIntervalMs(plan: PlanId, sourceType: string): number | null {
-  if (plan !== "pro") return null;
-  const hours = sourceType === "rss" || sourceType === "feed" ? LIMITS.refresh.pro.feedsHours : LIMITS.refresh.pro.otherHours;
-  return hours * 60 * 60 * 1000;
-}
